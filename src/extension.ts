@@ -19,6 +19,8 @@ const TICK_MS = 30_000;
 /** Set by the "Run Extension (simulated usage)" launch config: seconds per simulated window. */
 const SIM_ENV = 'CLAUDE_USAGE_SIMULATE';
 const SIM_TICK_MS = 1000;
+/** Seconds per 5-hour window in the preview; the weekly window takes twice as long. */
+const PREVIEW_PERIOD_MS = 30_000;
 
 let ctx: vscode.ExtensionContext;
 let statusItems: vscode.StatusBarItem[] = [];
@@ -29,8 +31,17 @@ let lastFetch = 0;
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
 let backoffUntil = 0;
-/** Simulation mode (development host only): fake data instead of the usage endpoint. */
-let sim: { start: number; periodMs: number } | undefined;
+/**
+ * Fake data shown instead of the real usage: a preview (claudeUsage.preview), which ends by
+ * itself, or the endless simulation of the development host (CLAUDE_USAGE_SIMULATE).
+ */
+interface Simulation {
+  start: number;
+  periodMs: number;
+  /** Preview only: when it ends and the real usage comes back. */
+  endsAt?: number;
+}
+let sim: Simulation | undefined;
 
 // ---------- helpers ----------
 const cfg = <T>(k: string): T | undefined =>
@@ -74,21 +85,32 @@ async function getToken(): Promise<{ token: string; source: string }> {
 }
 
 /** Simulation settings from the environment, only in the Extension Development Host. */
-function simulation(context: vscode.ExtensionContext): typeof sim {
+function devSimulation(context: vscode.ExtensionContext): Simulation | undefined {
   const v = process.env[SIM_ENV];
   if (!v || context.extensionMode === vscode.ExtensionMode.Production) return undefined;
   const seconds = Number(v) > 0 ? Number(v) : 30;
   return { start: Date.now(), periodMs: seconds * 1000 };
 }
 
+/** Runs every window through one simulated cycle, then shows the real usage again. */
+function startPreview(): void {
+  const start = Date.now();
+  // Window i takes (i + 1) periods: the preview lasts until the slowest one has reset.
+  sim = { start, periodMs: PREVIEW_PERIOD_MS, endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length };
+  startTicking();
+  render();
+}
+
+function stopPreview(): void {
+  sim = undefined;
+  startTicking();
+  if (lastData) render();
+  else void fetchUsage(true);
+}
+
 async function fetchUsage(force = false): Promise<void> {
-  if (sim) {
-    lastData = simulatedUsage(Date.now() - sim.start, sim.periodMs);
-    lastError = null;
-    lastFetch = Date.now();
-    render();
-    return;
-  }
+  // The development simulation never calls the endpoint; a preview lets it run underneath.
+  if (sim && !sim.endsAt) return render();
   if (!force && Date.now() < backoffUntil) return;
   try {
     const { token } = await getToken();
@@ -144,20 +166,25 @@ interface ViewMessage {
 
 // ---------- rendering ----------
 function render(): void {
+  if (sim?.endsAt && Date.now() >= sim.endsAt) return stopPreview();
   const limits = thresholds();
-  const states = WINDOWS.map((w) => windowState(w, lastData, limits));
-  const source = sim
-    ? 'simulated data'
-    : `fetched ${lastFetch ? new Date(lastFetch).toLocaleTimeString() : 'never'}`;
+  const data = sim ? simulatedUsage(Date.now() - sim.start, sim.periodMs) : lastData;
+  const error = sim ? null : lastError;
+  const states = WINDOWS.map((w) => windowState(w, data, limits));
+  const source = sim?.endsAt
+    ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`
+    : sim
+      ? 'simulated data'
+      : `fetched ${lastFetch ? new Date(lastFetch).toLocaleTimeString() : 'never'}`;
+  const click = sim?.endsAt ? 'end the preview' : sim ? 'restart' : 'refresh';
 
   states.forEach((st, i) => {
     const item = statusItems[i];
     if (!st) {
-      item.text =
-        i === 0 ? (lastError ? '$(warning) Claude usage' : '$(sync~spin) Claude usage') : '';
+      item.text = i === 0 ? (error ? '$(warning) Claude usage' : '$(sync~spin) Claude usage') : '';
       item.color = undefined;
       if (i === 0) {
-        item.tooltip = lastError || 'Loading…';
+        item.tooltip = error || 'Loading…';
         item.show();
       } else item.hide();
       return;
@@ -175,14 +202,13 @@ function render(): void {
         `- Usage: **${st.used.toFixed(1)}%**\n` +
         `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n` +
         `- Pace: ${pace}\n\n` +
-        `_${source[0].toUpperCase()}${source.slice(1)}${lastError ? ` · ⚠ ${lastError}` : ''}` +
-        ` · click to ${sim ? 'restart' : 'refresh'}_`,
+        `_${source[0].toUpperCase()}${source.slice(1)}${error ? ` · ⚠ ${error}` : ''}` +
+        ` · click to ${click}_`,
     );
     item.show();
   });
 
-  if (view)
-    void view.webview.postMessage({ states, error: lastError, source } satisfies ViewMessage);
+  if (view) void view.webview.postMessage({ states, error, source } satisfies ViewMessage);
 }
 
 function viewHtml(): string {
@@ -230,6 +256,12 @@ function viewHtml(): string {
 }
 
 // ---------- lifecycle ----------
+/** Elapsed-time % moves without network; in a simulation, the usage moves too. */
+function startTicking(): void {
+  clearInterval(tickTimer);
+  tickTimer = setInterval(render, sim ? SIM_TICK_MS : TICK_MS);
+}
+
 function schedule(): void {
   clearInterval(pollTimer);
   pollTimer = setInterval(
@@ -240,7 +272,7 @@ function schedule(): void {
 
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
-  sim = simulation(context);
+  sim = devSimulation(context);
   statusItems = [100.2, 100.1].map((prio) => {
     const it = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, prio);
     it.command = 'claudeUsage.refresh';
@@ -250,9 +282,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('claudeUsage.refresh', () => {
-      if (sim) sim.start = Date.now(); // restart the simulated cycle
+      if (sim?.endsAt) return stopPreview();
+      if (sim) sim.start = Date.now(); // restart the development simulation
       return fetchUsage(true);
     }),
+    vscode.commands.registerCommand('claudeUsage.preview', startPreview),
     vscode.commands.registerCommand('claudeUsage.setToken', async () => {
       const t = await vscode.window.showInputBox({
         prompt: 'Claude OAuth access token (stored in VS Code secret storage)',
@@ -303,10 +337,7 @@ export function activate(context: vscode.ExtensionContext): void {
     /* ignore */
   }
 
-  // Elapsed-time % moves without network; in simulation, the data moves too.
-  tickTimer = sim
-    ? setInterval(() => void fetchUsage(), SIM_TICK_MS)
-    : setInterval(render, TICK_MS);
+  startTicking();
   schedule();
   void fetchUsage(true);
 }

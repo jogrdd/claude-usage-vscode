@@ -46,6 +46,10 @@
       {
         "command": "claudeUsage.clearToken",
         "title": "Claude Usage: Clear manual token"
+      },
+      {
+        "command": "claudeUsage.preview",
+        "title": "Claude Usage: Preview colors"
       }
     ],
     "views": {
@@ -61,32 +65,8 @@
     "configuration": {
       "title": "Claude Usage Bars",
       "properties": {
-        "claudeUsage.pollSeconds": {
-          "type": "number",
-          "default": 120,
-          "minimum": 30,
-          "description": "How often usage is fetched from the server (seconds). Elapsed time is updated locally every 30 s."
-        },
-        "claudeUsage.credentialsPath": {
-          "type": "string",
-          "default": "",
-          "description": "Path to Claude Code's .credentials.json. Empty = $CLAUDE_CONFIG_DIR/.credentials.json or ~/.claude/.credentials.json."
-        },
-        "claudeUsage.yellowThreshold": {
-          "type": "number",
-          "default": 15,
-          "minimum": 0,
-          "maximum": 100,
-          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from green to yellow, in % (see `#claudeUsage.thresholdBase#`). At or below elapsed time, the bar is white."
-        },
-        "claudeUsage.redThreshold": {
-          "type": "number",
-          "default": 50,
-          "minimum": 0,
-          "maximum": 100,
-          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from yellow to red, in % (see `#claudeUsage.thresholdBase#`)."
-        },
         "claudeUsage.thresholdBase": {
+          "order": 1,
           "type": "string",
           "enum": [
             "remaining",
@@ -97,7 +77,36 @@
             "Thresholds are points of the whole window: 10% always allows 10 points ahead."
           ],
           "default": "remaining",
-          "description": "What the yellow and red thresholds are a percentage of."
+          "markdownDescription": "What the yellow and red thresholds are a percentage of. [Preview the colors](command:claudeUsage.preview) with the current settings."
+        },
+        "claudeUsage.yellowThreshold": {
+          "order": 2,
+          "type": "number",
+          "default": 15,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from green to yellow, in % (see `#claudeUsage.thresholdBase#`). At or below elapsed time, the bar is white."
+        },
+        "claudeUsage.redThreshold": {
+          "order": 3,
+          "type": "number",
+          "default": 50,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from yellow to red, in % (see `#claudeUsage.thresholdBase#`)."
+        },
+        "claudeUsage.pollSeconds": {
+          "order": 4,
+          "type": "number",
+          "default": 120,
+          "minimum": 30,
+          "description": "How often usage is fetched from the server (seconds). Elapsed time is updated locally every 30 s."
+        },
+        "claudeUsage.credentialsPath": {
+          "order": 5,
+          "type": "string",
+          "default": "",
+          "description": "Path to Claude Code's .credentials.json. Empty = $CLAUDE_CONFIG_DIR/.credentials.json or ~/.claude/.credentials.json."
         }
       }
     }
