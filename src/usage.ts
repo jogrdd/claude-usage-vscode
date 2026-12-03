@@ -36,7 +36,7 @@ export interface Thresholds {
   base: 'remaining' | 'total';
 }
 
-export const DEFAULT_THRESHOLDS: Thresholds = { yellow: 10, red: 25, base: 'remaining' };
+export const DEFAULT_THRESHOLDS: Thresholds = { yellow: 15, red: 50, base: 'remaining' };
 
 /** Level for a given usage and elapsed time (both 0–100). */
 export function levelFor(used: number, time: number | null, t: Thresholds): Level {

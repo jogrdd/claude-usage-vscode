@@ -74,14 +74,14 @@
         },
         "claudeUsage.yellowThreshold": {
           "type": "number",
-          "default": 10,
+          "default": 15,
           "minimum": 0,
           "maximum": 100,
           "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from green to yellow, in % (see `#claudeUsage.thresholdBase#`). At or below elapsed time, the bar is white."
         },
         "claudeUsage.redThreshold": {
           "type": "number",
-          "default": 25,
+          "default": 50,
           "minimum": 0,
           "maximum": 100,
           "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from yellow to red, in % (see `#claudeUsage.thresholdBase#`)."

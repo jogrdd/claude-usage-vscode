@@ -3,12 +3,12 @@
 Two bars, 5-hour session and weekly limit, each showing **usage %** (fill) vs **elapsed time %** of the window (marker).
 
 - White: usage at or below elapsed time.
-- Green: ahead of elapsed time by at most `yellowThreshold` (default 10%).
-- Yellow: ahead by at most `redThreshold` (default 25%).
+- Green: ahead of elapsed time by at most `yellowThreshold` (default 15%).
+- Yellow: ahead by at most `redThreshold` (default 50%).
 - Red: further ahead.
 
 By default (`thresholdBase: remaining`) the thresholds are a percentage of the time left in the window, so they tighten
-as the reset nears: with 60% elapsed, 10% of the remaining 40 allows 4 points ahead. Set `thresholdBase` to `total` to
+as the reset nears: with 60% elapsed, 15% of the remaining 40 allows 6 points ahead. Set `thresholdBase` to `total` to
 count them in points of the whole window instead.
 
 - Status bar (right): `5h ████┃█░░░░ 62% ⏱40%`. Hover for details, click to refresh.

@@ -58,6 +58,18 @@ describe('windowState', () => {
 });
 
 describe('levelFor', () => {
+  it('defaults to the values declared in package.json', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      contributes: { configuration: { properties: Record<string, { default: unknown }> } };
+    };
+    const props = pkg.contributes.configuration.properties;
+    assert.deepEqual(DEFAULT_THRESHOLDS, {
+      yellow: props['claudeUsage.yellowThreshold'].default,
+      red: props['claudeUsage.redThreshold'].default,
+      base: props['claudeUsage.thresholdBase'].default,
+    });
+  });
+
   it('is under at or below elapsed time, whatever the base', () => {
     for (const base of ['remaining', 'total'] as const) {
       const t: Thresholds = { yellow: 10, red: 25, base };
@@ -77,8 +89,7 @@ describe('levelFor', () => {
 
   it('counts thresholds as a share of the time left with base remaining', () => {
     // 60% elapsed, 40 left: yellow above 4 points ahead, red above 10.
-    const t = DEFAULT_THRESHOLDS;
-    assert.equal(t.base, 'remaining');
+    const t: Thresholds = { yellow: 10, red: 25, base: 'remaining' };
     assert.equal(levelFor(64, 60, t), 'ok');
     assert.equal(levelFor(65, 60, t), 'warn');
     assert.equal(levelFor(70, 60, t), 'warn');
@@ -86,10 +97,11 @@ describe('levelFor', () => {
   });
 
   it('is lenient at the start of the window and strict near its end', () => {
-    assert.equal(levelFor(10, 0, DEFAULT_THRESHOLDS), 'ok');
-    assert.equal(levelFor(25, 0, DEFAULT_THRESHOLDS), 'warn');
+    const t: Thresholds = { yellow: 10, red: 25, base: 'remaining' };
+    assert.equal(levelFor(10, 0, t), 'ok');
+    assert.equal(levelFor(25, 0, t), 'warn');
     // 1% left: one point ahead is already past 25% of it.
-    assert.equal(levelFor(100, 99, DEFAULT_THRESHOLDS), 'bad');
+    assert.equal(levelFor(100, 99, t), 'bad');
   });
 
   it('skips yellow when the red threshold is not above the yellow one', () => {
