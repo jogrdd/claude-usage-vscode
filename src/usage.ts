@@ -88,3 +88,42 @@ export function textBar(st: Pick<WindowState, 'used' | 'time'>, width = 10): str
   for (let i = 0; i < width; i++) s += i === mark ? '┃' : i < fill ? '█' : '░';
   return s;
 }
+
+// ---------- simulation (development only) ----------
+
+/** Usage % against elapsed time % over one simulated window: passes through every level. */
+export const SIM_CURVE: readonly (readonly [time: number, used: number])[] = [
+  [0, 0],
+  [20, 10], // under
+  [35, 48], // burst: ok, then warn
+  [45, 90], // bad
+  [90, 90], // pause: back through warn and ok to under
+  [95, 100], // Reach 100% usage before the window ends
+  [100, 100],
+];
+
+function interpolate(curve: typeof SIM_CURVE, x: number): number {
+  for (let i = 1; i < curve.length; i++) {
+    const [x0, y0] = curve[i - 1];
+    const [x1, y1] = curve[i];
+    if (x <= x1) return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+  }
+  return curve[curve.length - 1][1];
+}
+
+/**
+ * Fake usage response where every window runs through SIM_CURVE in `periodMs` of real time,
+ * then resets. The weekly window runs at half speed, so both start from reset at elapsedMs 0
+ * and then differ.
+ */
+export function simulatedUsage(elapsedMs: number, periodMs: number, now = Date.now()): UsageData {
+  const data: UsageData = {};
+  WINDOWS.forEach((w, i) => {
+    const phase = (elapsedMs / (periodMs * (i + 1))) % 1;
+    data[w.key] = {
+      utilization: interpolate(SIM_CURVE, phase * 100),
+      resets_at: new Date(now + (1 - phase) * w.seconds * 1000).toISOString(),
+    };
+  });
+  return data;
+}

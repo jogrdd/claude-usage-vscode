@@ -3,12 +3,22 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { DEFAULT_THRESHOLDS, WINDOWS, fmtRemain, textBar, windowState } from './usage';
+import {
+  DEFAULT_THRESHOLDS,
+  WINDOWS,
+  fmtRemain,
+  simulatedUsage,
+  textBar,
+  windowState,
+} from './usage';
 import type { Level, Thresholds, UsageData, WindowState } from './usage';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const SECRET_KEY = 'claudeUsage.manualToken';
 const TICK_MS = 30_000;
+/** Set by the "Run Extension (simulated usage)" launch config: seconds per simulated window. */
+const SIM_ENV = 'CLAUDE_USAGE_SIMULATE';
+const SIM_TICK_MS = 1000;
 
 let ctx: vscode.ExtensionContext;
 let statusItems: vscode.StatusBarItem[] = [];
@@ -19,6 +29,8 @@ let lastFetch = 0;
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
 let backoffUntil = 0;
+/** Simulation mode (development host only): fake data instead of the usage endpoint. */
+let sim: { start: number; periodMs: number } | undefined;
 
 // ---------- helpers ----------
 const cfg = <T>(k: string): T | undefined =>
@@ -61,7 +73,22 @@ async function getToken(): Promise<{ token: string; source: string }> {
   return { token: o.accessToken, source: file };
 }
 
+/** Simulation settings from the environment, only in the Extension Development Host. */
+function simulation(context: vscode.ExtensionContext): typeof sim {
+  const v = process.env[SIM_ENV];
+  if (!v || context.extensionMode === vscode.ExtensionMode.Production) return undefined;
+  const seconds = Number(v) > 0 ? Number(v) : 30;
+  return { start: Date.now(), periodMs: seconds * 1000 };
+}
+
 async function fetchUsage(force = false): Promise<void> {
+  if (sim) {
+    lastData = simulatedUsage(Date.now() - sim.start, sim.periodMs);
+    lastError = null;
+    lastFetch = Date.now();
+    render();
+    return;
+  }
   if (!force && Date.now() < backoffUntil) return;
   try {
     const { token } = await getToken();
@@ -111,14 +138,17 @@ const LEVEL_COLOR: Record<Level, string | undefined> = {
 interface ViewMessage {
   states: (WindowState | null)[];
   error: string | null;
-  fetched: string;
+  /** Where the data comes from, e.g. "fetched 14:02:10". */
+  source: string;
 }
 
 // ---------- rendering ----------
 function render(): void {
   const limits = thresholds();
   const states = WINDOWS.map((w) => windowState(w, lastData, limits));
-  const fetched = lastFetch ? new Date(lastFetch).toLocaleTimeString() : 'never';
+  const source = sim
+    ? 'simulated data'
+    : `fetched ${lastFetch ? new Date(lastFetch).toLocaleTimeString() : 'never'}`;
 
   states.forEach((st, i) => {
     const item = statusItems[i];
@@ -133,7 +163,7 @@ function render(): void {
       return;
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
-    item.text = `${st.label} ${textBar(st)} ${Math.round(st.used)}% ⏱${t}`;
+    item.text = `${sim && i === 0 ? '$(beaker) ' : ''}${st.label} ${textBar(st)} ${Math.round(st.used)}% ⏱${t}`;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
     const pace =
@@ -145,13 +175,14 @@ function render(): void {
         `- Usage: **${st.used.toFixed(1)}%**\n` +
         `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n` +
         `- Pace: ${pace}\n\n` +
-        `_Fetched ${fetched}${lastError ? ` · ⚠ ${lastError}` : ''} · click to refresh_`,
+        `_${source[0].toUpperCase()}${source.slice(1)}${lastError ? ` · ⚠ ${lastError}` : ''}` +
+        ` · click to ${sim ? 'restart' : 'refresh'}_`,
     );
     item.show();
   });
 
   if (view)
-    void view.webview.postMessage({ states, error: lastError, fetched } satisfies ViewMessage);
+    void view.webview.postMessage({ states, error: lastError, source } satisfies ViewMessage);
 }
 
 function viewHtml(): string {
@@ -179,7 +210,7 @@ function viewHtml(): string {
   const fmt = (s) => s == null ? '—' : s >= 86400 ? Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h'
     : Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m';
   window.addEventListener('message', ({ data }) => {
-    const { states, error, fetched } = data;
+    const { states, error, source } = data;
     let h = error ? '<div class="err">⚠ ' + error.replace(/</g,'&lt;') + '</div>' : '';
     for (const st of states) {
       if (!st) continue;
@@ -192,7 +223,7 @@ function viewHtml(): string {
         + (st.time == null ? '' : '<div class="mark" style="left:' + st.time + '%"></div>') + '</div>'
         + '<div class="sub"><span>resets in ' + fmt(st.remain) + '</span><span>' + pace + '</span></div></div>';
     }
-    h += '<div class="foot">Bar = usage · line = elapsed time · fetched ' + fetched + '</div>';
+    h += '<div class="foot">Bar = usage · line = elapsed time · ' + source + '</div>';
     document.getElementById('root').innerHTML = h;
   });
 </script></body></html>`;
@@ -209,6 +240,7 @@ function schedule(): void {
 
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
+  sim = simulation(context);
   statusItems = [100.2, 100.1].map((prio) => {
     const it = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, prio);
     it.command = 'claudeUsage.refresh';
@@ -217,7 +249,10 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('claudeUsage.refresh', () => fetchUsage(true)),
+    vscode.commands.registerCommand('claudeUsage.refresh', () => {
+      if (sim) sim.start = Date.now(); // restart the simulated cycle
+      return fetchUsage(true);
+    }),
     vscode.commands.registerCommand('claudeUsage.setToken', async () => {
       const t = await vscode.window.showInputBox({
         prompt: 'Claude OAuth access token (stored in VS Code secret storage)',
@@ -268,7 +303,10 @@ export function activate(context: vscode.ExtensionContext): void {
     /* ignore */
   }
 
-  tickTimer = setInterval(render, TICK_MS); // elapsed-time % moves without network
+  // Elapsed-time % moves without network; in simulation, the data moves too.
+  tickTimer = sim
+    ? setInterval(() => void fetchUsage(), SIM_TICK_MS)
+    : setInterval(render, TICK_MS);
   schedule();
   void fetchUsage(true);
 }

@@ -1,10 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   DEFAULT_THRESHOLDS,
   WINDOWS,
   fmtRemain,
   levelFor,
+  simulatedUsage,
   textBar,
   windowState,
 } from '../src/usage.ts';
@@ -129,5 +131,41 @@ describe('textBar', () => {
   });
   it('omits the marker when time is unknown', () => {
     assert.equal(textBar({ used: 30, time: null }), '███░░░░░░░');
+  });
+});
+
+describe('simulatedUsage', () => {
+  const PERIOD = 60_000;
+
+  it('starts both windows at reset', () => {
+    const data = simulatedUsage(0, PERIOD, NOW);
+    const five = windowState(FIVE_HOUR, data, undefined, NOW);
+    const week = windowState(SEVEN_DAY, data, undefined, NOW);
+    assert.ok(five && week);
+    assert.equal(five.time, 0);
+    assert.equal(five.used, 0);
+    assert.equal(five.remain, FIVE_HOUR.seconds);
+    assert.equal(week.time, 0);
+    assert.equal(week.used, 0);
+  });
+
+  it('runs the weekly window at half speed and wraps around', () => {
+    const half = simulatedUsage(PERIOD / 2, PERIOD, NOW);
+    assert.equal(windowState(FIVE_HOUR, half, undefined, NOW)?.time, 50);
+    assert.equal(windowState(SEVEN_DAY, half, undefined, NOW)?.time, 25);
+    assert.deepEqual(
+      simulatedUsage(PERIOD * 2 + PERIOD / 4, PERIOD, NOW),
+      simulatedUsage(PERIOD / 4, PERIOD, NOW),
+    );
+  });
+
+  it('goes through every level over one cycle with the default thresholds', () => {
+    const seen = new Set<string>();
+    for (let ms = 0; ms < PERIOD; ms += 500) {
+      const st = windowState(FIVE_HOUR, simulatedUsage(ms, PERIOD, NOW), undefined, NOW);
+      assert.ok(st);
+      seen.add(st.level);
+    }
+    assert.deepEqual([...seen].sort(), ['bad', 'ok', 'under', 'warn']);
   });
 });

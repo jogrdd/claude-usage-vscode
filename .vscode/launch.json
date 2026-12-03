@@ -1,4 +1,5 @@
 // F5 opens an Extension Development Host window with the extension loaded from dist/.
+// Pick the configuration in the Run and Debug view.
 {
   "version": "0.2.0",
   "configurations": [
@@ -9,6 +10,17 @@
       "args": ["--extensionDevelopmentPath=${workspaceFolder}"],
       "outFiles": ["${workspaceFolder}/dist/**/*.js"],
       "preLaunchTask": "${defaultBuildTask}"
+    },
+    {
+      // Same, with fake usage data and accelerated time: each window runs through all
+      // levels in CLAUDE_USAGE_SIMULATE seconds, then resets. Click the status bar to restart.
+      "name": "Run Extension (simulated usage)",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}"],
+      "outFiles": ["${workspaceFolder}/dist/**/*.js"],
+      "preLaunchTask": "${defaultBuildTask}",
+      "env": { "CLAUDE_USAGE_SIMULATE": "30" }
     }
   ]
 }

@@ -10,6 +10,8 @@ Without the container: Node 24 (see `.nvmrc`), then `npm ci`.
 
 Press **F5** (_Run Extension_). It starts the watch build (esbuild + `tsc --watch`) and opens an Extension Development Host window with the extension loaded. After a code change, run **Developer: Reload Window** in that window.
 
+To check the colors and the reset without waiting hours, choose **Run Extension (simulated usage)** in the Run and Debug view, then F5. The extension makes no request and shows fake data with accelerated time: the 5-hour window runs from reset to reset in 30 s and the weekly one in 60 s, going through white, green, yellow and red. A beaker icon in the status bar marks this mode; click the status bar to restart both windows from reset. Change the duration with `CLAUDE_USAGE_SIMULATE` in [`.vscode/launch.json`](.vscode/launch.json). The simulated curve is `SIM_CURVE` in [`src/usage.ts`](src/usage.ts). The variable has no effect in an installed extension.
+
 | Script              | What it does                                                    |
 | ------------------- | --------------------------------------------------------------- |
 | `npm run build`     | Bundle `src/extension.ts` into `dist/extension.js` (sourcemaps) |
