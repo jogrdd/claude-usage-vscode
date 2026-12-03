@@ -43,6 +43,8 @@ interface Simulation {
   endsAt?: number;
 }
 let sim: Simulation | undefined;
+/** The development simulation, kept apart so that a preview cannot end it. */
+let devSim: Simulation | undefined;
 
 // ---------- helpers ----------
 const cfg = <T>(k: string): T | undefined =>
@@ -103,15 +105,16 @@ function startPreview(): void {
 }
 
 function stopPreview(): void {
-  sim = undefined;
+  sim = devSim;
   startTicking();
   if (lastData) render();
   else void fetchUsage(true);
 }
 
 async function fetchUsage(force = false): Promise<void> {
-  // The development simulation never calls the endpoint; a preview lets it run underneath.
-  if (sim && !sim.endsAt) return render();
+  // The development simulation never calls the endpoint, even during a preview;
+  // in normal use a preview lets it run underneath.
+  if (devSim) return render();
   if (!force && Date.now() < backoffUntil) return;
   try {
     const { token } = await getToken();
@@ -282,7 +285,8 @@ function schedule(): void {
 
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
-  sim = devSimulation(context);
+  devSim = devSimulation(context);
+  sim = devSim;
   statusItems = [100.2, 100.1].map((prio) => {
     const it = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, prio);
     it.command = 'claudeUsage.refresh';
