@@ -5,15 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-beta.1] - 2026-12-03
+
+First beta.
+
 ### Added
 
+- Status bar and Explorer view showing 5-hour and weekly usage against elapsed time.
+- The bars stay white while usage keeps pace with time, then turn green, yellow and red the further usage gets ahead.
+- Adjustable yellow and red thresholds, as a share of the time left in the window or of the whole window.
+- A one-minute preview of the bar colors with your thresholds, from the threshold settings or the command palette.
 - Settings to hide the bar, the usage % or the elapsed time % in the status bar.
 - A choice of bar styles for the status bar, to try out live with **Claude Usage: Choose bar style**.
-- A one-minute preview of the bar colors with your thresholds, from the threshold settings or the command palette.
-
-### Changed
-
-- Settings are listed with the color thresholds first.
-- The bars stay white while usage keeps pace with time, then turn green, yellow and red the further usage gets ahead.
-- The yellow and red thresholds can be adjusted, as a share of the time left in the window or of the whole window.
-- Status bar and Explorer view showing 5-hour and weekly usage against elapsed time.
