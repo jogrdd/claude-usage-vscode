@@ -2,9 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  BAR_STYLES,
+  DEFAULT_BAR_STYLE,
   DEFAULT_STATUS_PARTS,
   DEFAULT_THRESHOLDS,
   WINDOWS,
+  barStyle,
   fmtRemain,
   levelFor,
   simulatedUsage,
@@ -12,7 +15,7 @@ import {
   textBar,
   windowState,
 } from '../src/usage.ts';
-import type { Thresholds } from '../src/usage.ts';
+import type { BarStyle, Thresholds } from '../src/usage.ts';
 
 const [FIVE_HOUR, SEVEN_DAY] = WINDOWS;
 const NOW = Date.parse('2026-01-01T12:00:00Z');
@@ -129,10 +132,58 @@ describe('fmtRemain', () => {
 
 describe('textBar', () => {
   it('fills by usage and places the time marker', () => {
-    assert.equal(textBar({ used: 60, time: 40 }), '████┃█░░░░');
+    assert.equal(textBar({ used: 60, time: 40 }), '████│█░░░░');
   });
   it('omits the marker when time is unknown', () => {
     assert.equal(textBar({ used: 30, time: null }), '███░░░░░░░');
+  });
+  it('draws the marker differently over the usage fill', () => {
+    const style = BAR_STYLES['double-line-cross'];
+    assert.equal(textBar({ used: 60, time: 40 }, style), '════╪═────');
+    assert.equal(textBar({ used: 60, time: 70 }, style), '══════─┼──');
+    assert.equal(textBar({ used: 100, time: 100 }, style), '═════════╪');
+  });
+  it('opens and closes the bar when the style asks for it', () => {
+    assert.equal(textBar({ used: 40, time: 70 }, BAR_STYLES['braille-line']), '▕⠒⠒⠒⠒⠀⠀⠀⡇⠀⠀▏');
+  });
+  it('keeps every style one glyph per cell', () => {
+    for (const [id, style] of Object.entries(BAR_STYLES) as [string, BarStyle][]) {
+      const glyphs = [style.fill, style.empty, style.markOnFill, style.markOnEmpty];
+      if (style.start) glyphs.push(style.start);
+      if (style.end) glyphs.push(style.end);
+      for (const g of glyphs) assert.equal([...g].length, 1, `${id}: ${JSON.stringify(g)}`);
+    }
+  });
+});
+
+describe('barStyle', () => {
+  it('falls back to the default style for an unknown id', () => {
+    assert.equal(barStyle('circles'), BAR_STYLES.circles);
+    assert.equal(barStyle('nope'), BAR_STYLES[DEFAULT_BAR_STYLE]);
+    assert.equal(barStyle('toString'), BAR_STYLES[DEFAULT_BAR_STYLE]);
+    assert.equal(barStyle(undefined), BAR_STYLES[DEFAULT_BAR_STYLE]);
+  });
+  it('offers the same styles and default as package.json', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      contributes: {
+        configuration: {
+          properties: Record<
+            string,
+            { default: unknown; enum: string[]; enumDescriptions: string[] }
+          >;
+        };
+      };
+    };
+    const prop = pkg.contributes.configuration.properties['claudeUsage.statusBar.barStyle'];
+    assert.deepEqual(prop.enum, Object.keys(BAR_STYLES));
+    assert.equal(prop.default, DEFAULT_BAR_STYLE);
+    assert.deepEqual(
+      prop.enumDescriptions,
+      prop.enum.map((id) => {
+        const style = barStyle(id);
+        return `${textBar({ used: 62, time: 40 }, style)}   ${textBar({ used: 35, time: 70 }, style)}`;
+      }),
+    );
   });
 });
 
@@ -149,11 +200,11 @@ describe('statusText', () => {
       used: props['claudeUsage.statusBar.showUsage'].default,
       time: props['claudeUsage.statusBar.showTime'].default,
     });
-    assert.equal(statusText(st), '5h ████┃█░░░░ 62% ⏱40%');
+    assert.equal(statusText(st), '5h ████│█░░░░ 62% ⏱40%');
   });
   it('leaves out the hidden parts', () => {
     assert.equal(statusText(st, { bar: false, used: true, time: true }), '5h 62% ⏱40%');
-    assert.equal(statusText(st, { bar: true, used: false, time: false }), '5h ████┃█░░░░');
+    assert.equal(statusText(st, { bar: true, used: false, time: false }), '5h ████│█░░░░');
     assert.equal(statusText(st, { bar: false, used: false, time: false }), '5h');
   });
   it('shows a dash when elapsed time is unknown', () => {

@@ -50,6 +50,10 @@
       {
         "command": "claudeUsage.preview",
         "title": "Claude Usage: Preview colors"
+      },
+      {
+        "command": "claudeUsage.chooseBarStyle",
+        "title": "Claude Usage: Choose bar style"
       }
     ],
     "views": {
@@ -101,27 +105,59 @@
           "default": true,
           "description": "Show the bar graph in the status bar."
         },
-        "claudeUsage.statusBar.showUsage": {
+        "claudeUsage.statusBar.barStyle": {
           "order": 5,
+          "type": "string",
+          "enum": [
+            "blocks",
+            "blocks-medium-shade",
+            "parallelograms",
+            "circles",
+            "diamonds",
+            "double-line-cross",
+            "double-line-tee",
+            "heavy-dashed",
+            "small-squares",
+            "braille-line",
+            "operators"
+          ],
+          "enumDescriptions": [
+            "████│█░░░░   ████░░░│░░",
+            "████│█▒▒▒▒   ████▒▒▒│▒▒",
+            "▰▰▰▰│▰▱▱▱▱   ▰▰▰▰▱▱▱│▱▱",
+            "●●●●│●○○○○   ●●●●○○○│○○",
+            "◆◆◆◆│◆◇◇◇◇   ◆◆◆◆◇◇◇│◇◇",
+            "════╪═────   ════───┼──",
+            "════╤═────   ════───┬──",
+            "━━━━╋━╌╌╌╌   ━━━━╌╌╌│╌╌",
+            "▪▪▪▪│▪▫▫▫▫   ▪▪▪▪▫▫▫│▫▫",
+            "▕⠒⠒⠒⠒⡗⠒⠀⠀⠀⠀▏   ▕⠒⠒⠒⠒⠀⠀⠀⡇⠀⠀▏",
+            "====|=−−−−   ====−−−|−−"
+          ],
+          "default": "blocks",
+          "markdownDescription": "Glyphs of the bar graph in the status bar. Some fonts lack some glyphs or draw them at uneven widths: [try the styles live](command:claudeUsage.chooseBarStyle) in the status bar."
+        },
+        "claudeUsage.statusBar.showUsage": {
+          "order": 6,
           "type": "boolean",
           "default": true,
           "description": "Show the usage % in the status bar."
         },
         "claudeUsage.statusBar.showTime": {
-          "order": 6,
+          "order": 7,
           "type": "boolean",
           "default": true,
           "description": "Show the elapsed time % of the window (⏱) in the status bar."
         },
         "claudeUsage.pollSeconds": {
-          "order": 7,
+          "order": 8,
           "type": "number",
           "default": 120,
           "minimum": 30,
           "description": "How often usage is fetched from the server (seconds). Elapsed time is updated locally every 30 s."
         },
         "claudeUsage.credentialsPath": {
-          "order": 8,
+          "order": 9,
           "type": "string",
           "default": "",
           "description": "Path to Claude Code's .credentials.json. Empty = $CLAUDE_CONFIG_DIR/.credentials.json or ~/.claude/.credentials.json."

@@ -4,12 +4,15 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  BAR_STYLES,
   DEFAULT_STATUS_PARTS,
   DEFAULT_THRESHOLDS,
   WINDOWS,
+  barStyle,
   fmtRemain,
   simulatedUsage,
   statusText,
+  textBar,
   windowState,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData, WindowState } from './usage';
@@ -45,6 +48,8 @@ interface Simulation {
 let sim: Simulation | undefined;
 /** The development simulation, kept apart so that a preview cannot end it. */
 let devSim: Simulation | undefined;
+/** Bar style shown while the user browses the styles, before they pick one. */
+let barStyleTrial: string | undefined;
 
 // ---------- helpers ----------
 const cfg = <T>(k: string): T | undefined =>
@@ -160,6 +165,38 @@ function statusParts(): StatusParts {
   };
 }
 
+/** Lets the user browse the bar styles, each shown at once in the status bar. */
+async function chooseBarStyle(): Promise<void> {
+  const current = cfg<string>('statusBar.barStyle');
+  const items = Object.entries(BAR_STYLES).map(([id, style]) => ({
+    id,
+    label: `${textBar({ used: 62, time: 40 }, style)}   ${textBar({ used: 35, time: 70 }, style)}`,
+    description: id === current ? `${id} (current)` : id,
+  }));
+  const pick = vscode.window.createQuickPick<(typeof items)[number]>();
+  pick.title = 'Claude Usage: bar style';
+  pick.placeholder = 'Move through the styles to see each one in the status bar';
+  pick.matchOnDescription = true;
+  pick.items = items;
+  pick.activeItems = items.filter((it) => it.id === current);
+  pick.onDidChangeActive(([it]) => {
+    barStyleTrial = it?.id;
+    render();
+  });
+  const chosen = await new Promise<string | undefined>((resolve) => {
+    pick.onDidAccept(() => resolve(pick.activeItems[0]?.id));
+    pick.onDidHide(() => resolve(undefined));
+    pick.show();
+  });
+  pick.dispose();
+  barStyleTrial = undefined;
+  if (chosen)
+    await vscode.workspace
+      .getConfiguration('claudeUsage')
+      .update('statusBar.barStyle', chosen, true);
+  render();
+}
+
 /** Theme color per level; undefined keeps the status bar's own foreground (white in most themes). */
 const LEVEL_COLOR: Record<Level, string | undefined> = {
   under: undefined,
@@ -181,6 +218,7 @@ function render(): void {
   if (sim?.endsAt && Date.now() >= sim.endsAt) return stopPreview();
   const limits = thresholds();
   const parts = statusParts();
+  const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const data = sim ? simulatedUsage(Date.now() - sim.start, sim.periodMs) : lastData;
   const error = sim ? null : lastError;
   const states = WINDOWS.map((w) => windowState(w, data, limits));
@@ -203,7 +241,7 @@ function render(): void {
       return;
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
-    item.text = `${sim ? '$(beaker) ' : ''}${statusText(st, parts)}`;
+    item.text = `${sim ? '$(beaker) ' : ''}${statusText(st, parts, style)}`;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
     const pace =
@@ -301,6 +339,7 @@ export function activate(context: vscode.ExtensionContext): void {
       return fetchUsage(true);
     }),
     vscode.commands.registerCommand('claudeUsage.preview', startPreview),
+    vscode.commands.registerCommand('claudeUsage.chooseBarStyle', chooseBarStyle),
     vscode.commands.registerCommand('claudeUsage.setToken', async () => {
       const t = await vscode.window.showInputBox({
         prompt: 'Claude OAuth access token (stored in VS Code secret storage)',
@@ -329,10 +368,10 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('claudeUsage')) {
-        schedule();
-        void fetchUsage(true);
-      }
+      if (e.affectsConfiguration('claudeUsage.pollSeconds')) schedule();
+      // Only the credentials change what the server returns; other settings change the display.
+      if (e.affectsConfiguration('claudeUsage.credentialsPath')) void fetchUsage(true);
+      else if (e.affectsConfiguration('claudeUsage')) render();
     }),
     {
       dispose: () => {

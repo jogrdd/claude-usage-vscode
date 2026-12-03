@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Settings to hide the bar, the usage % or the elapsed time % in the status bar.
+- A choice of bar styles for the status bar, to try out live with **Claude Usage: Choose bar style**.
 - A one-minute preview of the bar colors with your thresholds, from the threshold settings or the command palette.
 
 ### Changed

@@ -81,12 +81,66 @@ export function fmtRemain(s: number | null): string {
   return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
 }
 
-export function textBar(st: Pick<WindowState, 'used' | 'time'>, width = 10): string {
+/** Glyphs of a text bar; the time marker takes a different glyph over the usage fill. */
+export interface BarStyle {
+  fill: string;
+  empty: string;
+  markOnFill: string;
+  markOnEmpty: string;
+  /** Closes the bar, for styles whose empty part is blank. */
+  end?: string;
+  /** Opens the bar, for symmetry with the end. */
+  start?: string;
+}
+
+const style = (fill: string, empty: string, markOnFill: string, markOnEmpty: string): BarStyle => ({
+  fill,
+  empty,
+  markOnFill,
+  markOnEmpty,
+});
+
+/**
+ * Bar styles offered in the settings, from the heaviest to the lightest. Glyphs of one style
+ * come from the same Unicode block where possible, so that fonts draw them at the same width.
+ */
+export const BAR_STYLES = {
+  blocks: style('█', '░', '│', '│'),
+  'blocks-medium-shade': style('█', '▒', '│', '│'),
+  parallelograms: style('▰', '▱', '│', '│'),
+  circles: style('●', '○', '│', '│'),
+  diamonds: style('◆', '◇', '│', '│'),
+  'double-line-cross': style('═', '─', '╪', '┼'),
+  'double-line-tee': style('═', '─', '╤', '┬'),
+  'heavy-dashed': style('━', '╌', '╋', '│'),
+  'small-squares': style('▪', '▫', '│', '│'),
+  'braille-line': { ...style('⠒', '⠀', '⡗', '⡇'), start: '▕', end: '▏' },
+  operators: style('=', '−', '|', '|'),
+} satisfies Record<string, BarStyle>;
+
+export type BarStyleId = keyof typeof BAR_STYLES;
+
+export const DEFAULT_BAR_STYLE: BarStyleId = 'blocks';
+
+export function barStyle(id: string | undefined): BarStyle {
+  return Object.hasOwn(BAR_STYLES, id ?? '')
+    ? BAR_STYLES[id as BarStyleId]
+    : BAR_STYLES[DEFAULT_BAR_STYLE];
+}
+
+export function textBar(
+  st: Pick<WindowState, 'used' | 'time'>,
+  style: BarStyle = BAR_STYLES[DEFAULT_BAR_STYLE],
+  width = 10,
+): string {
   const fill = Math.round((st.used / 100) * width);
   const mark = st.time == null ? -1 : Math.min(width - 1, Math.floor((st.time / 100) * width));
   let s = '';
-  for (let i = 0; i < width; i++) s += i === mark ? '┃' : i < fill ? '█' : '░';
-  return s;
+  for (let i = 0; i < width; i++) {
+    if (i === mark) s += i < fill ? style.markOnFill : style.markOnEmpty;
+    else s += i < fill ? style.fill : style.empty;
+  }
+  return (style.start ?? '') + s + (style.end ?? '');
 }
 
 /** Which parts of a window the status bar shows after its label. */
@@ -102,9 +156,10 @@ export const DEFAULT_STATUS_PARTS: StatusParts = { bar: true, used: true, time: 
 export function statusText(
   st: Pick<WindowState, 'label' | 'used' | 'time'>,
   parts: StatusParts = DEFAULT_STATUS_PARTS,
+  style?: BarStyle,
 ): string {
   const out = [st.label];
-  if (parts.bar) out.push(textBar(st));
+  if (parts.bar) out.push(textBar(st, style));
   if (parts.used) out.push(`${Math.round(st.used)}%`);
   if (parts.time) out.push(`⏱${st.time == null ? '—' : `${Math.round(st.time)}%`}`);
   return out.join(' ');
