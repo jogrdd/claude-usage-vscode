@@ -95,15 +95,33 @@
           "maximum": 100,
           "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from yellow to red, in % (see `#claudeUsage.thresholdBase#`)."
         },
-        "claudeUsage.pollSeconds": {
+        "claudeUsage.statusBar.showBar": {
           "order": 4,
+          "type": "boolean",
+          "default": true,
+          "description": "Show the bar graph in the status bar."
+        },
+        "claudeUsage.statusBar.showUsage": {
+          "order": 5,
+          "type": "boolean",
+          "default": true,
+          "description": "Show the usage % in the status bar."
+        },
+        "claudeUsage.statusBar.showTime": {
+          "order": 6,
+          "type": "boolean",
+          "default": true,
+          "description": "Show the elapsed time % of the window (⏱) in the status bar."
+        },
+        "claudeUsage.pollSeconds": {
+          "order": 7,
           "type": "number",
           "default": 120,
           "minimum": 30,
           "description": "How often usage is fetched from the server (seconds). Elapsed time is updated locally every 30 s."
         },
         "claudeUsage.credentialsPath": {
-          "order": 5,
+          "order": 8,
           "type": "string",
           "default": "",
           "description": "Path to Claude Code's .credentials.json. Empty = $CLAUDE_CONFIG_DIR/.credentials.json or ~/.claude/.credentials.json."

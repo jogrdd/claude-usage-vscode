@@ -89,6 +89,27 @@ export function textBar(st: Pick<WindowState, 'used' | 'time'>, width = 10): str
   return s;
 }
 
+/** Which parts of a window the status bar shows after its label. */
+export interface StatusParts {
+  bar: boolean;
+  used: boolean;
+  time: boolean;
+}
+
+export const DEFAULT_STATUS_PARTS: StatusParts = { bar: true, used: true, time: true };
+
+/** Status bar text for one window, e.g. `5h ████┃█░░░░ 62% ⏱40%`. */
+export function statusText(
+  st: Pick<WindowState, 'label' | 'used' | 'time'>,
+  parts: StatusParts = DEFAULT_STATUS_PARTS,
+): string {
+  const out = [st.label];
+  if (parts.bar) out.push(textBar(st));
+  if (parts.used) out.push(`${Math.round(st.used)}%`);
+  if (parts.time) out.push(`⏱${st.time == null ? '—' : `${Math.round(st.time)}%`}`);
+  return out.join(' ');
+}
+
 // ---------- simulation (development only) ----------
 
 /** Usage % against elapsed time % over one simulated window: passes through every level. */

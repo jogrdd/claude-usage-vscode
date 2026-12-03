@@ -4,14 +4,15 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  DEFAULT_STATUS_PARTS,
   DEFAULT_THRESHOLDS,
   WINDOWS,
   fmtRemain,
   simulatedUsage,
-  textBar,
+  statusText,
   windowState,
 } from './usage';
-import type { Level, Thresholds, UsageData, WindowState } from './usage';
+import type { Level, StatusParts, Thresholds, UsageData, WindowState } from './usage';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const SECRET_KEY = 'claudeUsage.manualToken';
@@ -148,6 +149,14 @@ function thresholds(): Thresholds {
   };
 }
 
+function statusParts(): StatusParts {
+  return {
+    bar: cfg<boolean>('statusBar.showBar') ?? DEFAULT_STATUS_PARTS.bar,
+    used: cfg<boolean>('statusBar.showUsage') ?? DEFAULT_STATUS_PARTS.used,
+    time: cfg<boolean>('statusBar.showTime') ?? DEFAULT_STATUS_PARTS.time,
+  };
+}
+
 /** Theme color per level; undefined keeps the status bar's own foreground (white in most themes). */
 const LEVEL_COLOR: Record<Level, string | undefined> = {
   under: undefined,
@@ -168,6 +177,7 @@ interface ViewMessage {
 function render(): void {
   if (sim?.endsAt && Date.now() >= sim.endsAt) return stopPreview();
   const limits = thresholds();
+  const parts = statusParts();
   const data = sim ? simulatedUsage(Date.now() - sim.start, sim.periodMs) : lastData;
   const error = sim ? null : lastError;
   const states = WINDOWS.map((w) => windowState(w, data, limits));
@@ -190,7 +200,7 @@ function render(): void {
       return;
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
-    item.text = `${sim && i === 0 ? '$(beaker) ' : ''}${st.label} ${textBar(st)} ${Math.round(st.used)}% ⏱${t}`;
+    item.text = `${sim ? '$(beaker) ' : ''}${statusText(st, parts)}`;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
     const pace =

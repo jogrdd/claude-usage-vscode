@@ -15,7 +15,8 @@ To see the colors your thresholds give, click **Preview the colors** under the t
 **Claude Usage: Preview colors**. Both bars run through a whole window with fake usage in one minute, then show your
 real usage again; click the status bar to end the preview sooner.
 
-- Status bar (right): `5h ████┃█░░░░ 62% ⏱40%`. Hover for details, click to refresh.
+- Status bar (right): `5h ████┃█░░░░ 62% ⏱40%`. Hover for details, click to refresh. The bar, the usage % and
+  the elapsed time % can each be hidden in the settings (`statusBar.showBar`, `statusBar.showUsage`, `statusBar.showTime`).
 - Explorer view "Claude Usage": graphic bars (drag it anywhere, e.g. next to the Claude chat).
 
 Reads the OAuth token Claude Code stores in `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR`) and calls

@@ -2,11 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  DEFAULT_STATUS_PARTS,
   DEFAULT_THRESHOLDS,
   WINDOWS,
   fmtRemain,
   levelFor,
   simulatedUsage,
+  statusText,
   textBar,
   windowState,
 } from '../src/usage.ts';
@@ -131,6 +133,34 @@ describe('textBar', () => {
   });
   it('omits the marker when time is unknown', () => {
     assert.equal(textBar({ used: 30, time: null }), '███░░░░░░░');
+  });
+});
+
+describe('statusText', () => {
+  const st = { label: '5h', used: 61.6, time: 40.2 };
+
+  it('shows the bar, usage and elapsed time by default, as declared in package.json', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      contributes: { configuration: { properties: Record<string, { default: unknown }> } };
+    };
+    const props = pkg.contributes.configuration.properties;
+    assert.deepEqual(DEFAULT_STATUS_PARTS, {
+      bar: props['claudeUsage.statusBar.showBar'].default,
+      used: props['claudeUsage.statusBar.showUsage'].default,
+      time: props['claudeUsage.statusBar.showTime'].default,
+    });
+    assert.equal(statusText(st), '5h ████┃█░░░░ 62% ⏱40%');
+  });
+  it('leaves out the hidden parts', () => {
+    assert.equal(statusText(st, { bar: false, used: true, time: true }), '5h 62% ⏱40%');
+    assert.equal(statusText(st, { bar: true, used: false, time: false }), '5h ████┃█░░░░');
+    assert.equal(statusText(st, { bar: false, used: false, time: false }), '5h');
+  });
+  it('shows a dash when elapsed time is unknown', () => {
+    assert.equal(
+      statusText({ ...st, time: null }, { bar: false, used: false, time: true }),
+      '5h ⏱—',
+    );
   });
 });
 
