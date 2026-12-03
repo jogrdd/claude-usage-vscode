@@ -20,7 +20,31 @@ export interface UsageWindowData {
 /** Response body of the usage endpoint (only the fields we read). */
 export type UsageData = Partial<Record<string, UsageWindowData | null>>;
 
-export type Level = 'ok' | 'warn' | 'bad';
+/** under: usage at or below elapsed time; ok/warn/bad: above it, by how far. */
+export type Level = 'under' | 'ok' | 'warn' | 'bad';
+
+/** How far usage may run ahead of elapsed time before the bar turns yellow, then red. */
+export interface Thresholds {
+  /** Above this, yellow. */
+  yellow: number;
+  /** Above this, red. */
+  red: number;
+  /**
+   * remaining: thresholds are a % of the time left in the window (default).
+   * total: thresholds are points of the whole window.
+   */
+  base: 'remaining' | 'total';
+}
+
+export const DEFAULT_THRESHOLDS: Thresholds = { yellow: 10, red: 25, base: 'remaining' };
+
+/** Level for a given usage and elapsed time (both 0–100). */
+export function levelFor(used: number, time: number | null, t: Thresholds): Level {
+  if (time == null || used <= time) return 'under';
+  const scale = t.base === 'remaining' ? (100 - time) / 100 : 1;
+  const ahead = used - time;
+  return ahead <= t.yellow * scale ? 'ok' : ahead <= t.red * scale ? 'warn' : 'bad';
+}
 
 export interface WindowState extends WindowDef {
   /** Usage of the window, 0–100. */
@@ -36,7 +60,7 @@ export interface WindowState extends WindowDef {
 export function windowState(
   w: WindowDef,
   data: UsageData | null,
-  margin = 10,
+  thresholds: Thresholds = DEFAULT_THRESHOLDS,
   now = Date.now(),
 ): WindowState | null {
   const d = data?.[w.key];
@@ -48,9 +72,7 @@ export function windowState(
     remain = Math.max(0, (Date.parse(d.resets_at) - now) / 1000);
     time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
   }
-  const level: Level =
-    time == null ? 'ok' : used <= time ? 'ok' : used <= time + margin ? 'warn' : 'bad';
-  return { ...w, used, time, remain, level };
+  return { ...w, used, time, remain, level: levelFor(used, time, thresholds) };
 }
 
 export function fmtRemain(s: number | null): string {

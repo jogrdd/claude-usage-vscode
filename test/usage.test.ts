@@ -1,6 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { WINDOWS, fmtRemain, textBar, windowState } from '../src/usage.ts';
+import {
+  DEFAULT_THRESHOLDS,
+  WINDOWS,
+  fmtRemain,
+  levelFor,
+  textBar,
+  windowState,
+} from '../src/usage.ts';
+import type { Thresholds } from '../src/usage.ts';
 
 const [FIVE_HOUR, SEVEN_DAY] = WINDOWS;
 const NOW = Date.parse('2026-01-01T12:00:00Z');
@@ -8,9 +16,12 @@ const inSeconds = (s: number) => new Date(NOW + s * 1000).toISOString();
 
 describe('windowState', () => {
   it('returns null when the window is missing or has no utilization', () => {
-    assert.equal(windowState(FIVE_HOUR, null, 10, NOW), null);
-    assert.equal(windowState(FIVE_HOUR, {}, 10, NOW), null);
-    assert.equal(windowState(FIVE_HOUR, { five_hour: { utilization: null } }, 10, NOW), null);
+    assert.equal(windowState(FIVE_HOUR, null, undefined, NOW), null);
+    assert.equal(windowState(FIVE_HOUR, {}, undefined, NOW), null);
+    assert.equal(
+      windowState(FIVE_HOUR, { five_hour: { utilization: null } }, undefined, NOW),
+      null,
+    );
   });
 
   it('computes elapsed time from resets_at', () => {
@@ -18,34 +29,73 @@ describe('windowState', () => {
     const st = windowState(
       FIVE_HOUR,
       { five_hour: { utilization: 50, resets_at: inSeconds(3600) } },
-      10,
+      undefined,
       NOW,
     );
     assert.ok(st);
     assert.equal(st.remain, 3600);
     assert.equal(st.time, 80);
-    assert.equal(st.level, 'ok');
+    assert.equal(st.level, 'under');
   });
 
-  it('flags warn within the margin and bad beyond it', () => {
-    const at = (utilization: number) =>
-      windowState(
-        SEVEN_DAY,
-        { seven_day: { utilization, resets_at: inSeconds(3.5 * 86400) } }, // 50% elapsed
-        10,
-        NOW,
-      )?.level;
-    assert.equal(at(50), 'ok');
-    assert.equal(at(60), 'warn');
-    assert.equal(at(61), 'bad');
+  it('passes the thresholds through to the level', () => {
+    const st = windowState(
+      SEVEN_DAY,
+      { seven_day: { utilization: 60, resets_at: inSeconds(3.5 * 86400) } }, // 50% elapsed
+      { yellow: 10, red: 25, base: 'total' },
+      NOW,
+    );
+    assert.equal(st?.level, 'ok');
   });
 
-  it('clamps utilization and treats unknown reset time as ok', () => {
-    const st = windowState(FIVE_HOUR, { five_hour: { utilization: 140 } }, 10, NOW);
+  it('clamps utilization and treats unknown reset time as under', () => {
+    const st = windowState(FIVE_HOUR, { five_hour: { utilization: 140 } }, undefined, NOW);
     assert.ok(st);
     assert.equal(st.used, 100);
     assert.equal(st.time, null);
-    assert.equal(st.level, 'ok');
+    assert.equal(st.level, 'under');
+  });
+});
+
+describe('levelFor', () => {
+  it('is under at or below elapsed time, whatever the base', () => {
+    for (const base of ['remaining', 'total'] as const) {
+      const t: Thresholds = { yellow: 10, red: 25, base };
+      assert.equal(levelFor(30, 50, t), 'under');
+      assert.equal(levelFor(50, 50, t), 'under');
+      assert.equal(levelFor(80, null, t), 'under');
+    }
+  });
+
+  it('counts thresholds in points of the whole window with base total', () => {
+    const t: Thresholds = { yellow: 10, red: 25, base: 'total' };
+    assert.equal(levelFor(60, 50, t), 'ok');
+    assert.equal(levelFor(61, 50, t), 'warn');
+    assert.equal(levelFor(75, 50, t), 'warn');
+    assert.equal(levelFor(76, 50, t), 'bad');
+  });
+
+  it('counts thresholds as a share of the time left with base remaining', () => {
+    // 60% elapsed, 40 left: yellow above 4 points ahead, red above 10.
+    const t = DEFAULT_THRESHOLDS;
+    assert.equal(t.base, 'remaining');
+    assert.equal(levelFor(64, 60, t), 'ok');
+    assert.equal(levelFor(65, 60, t), 'warn');
+    assert.equal(levelFor(70, 60, t), 'warn');
+    assert.equal(levelFor(71, 60, t), 'bad');
+  });
+
+  it('is lenient at the start of the window and strict near its end', () => {
+    assert.equal(levelFor(10, 0, DEFAULT_THRESHOLDS), 'ok');
+    assert.equal(levelFor(25, 0, DEFAULT_THRESHOLDS), 'warn');
+    // 1% left: one point ahead is already past 25% of it.
+    assert.equal(levelFor(100, 99, DEFAULT_THRESHOLDS), 'bad');
+  });
+
+  it('skips yellow when the red threshold is not above the yellow one', () => {
+    const t: Thresholds = { yellow: 20, red: 10, base: 'total' };
+    assert.equal(levelFor(65, 50, t), 'ok');
+    assert.equal(levelFor(75, 50, t), 'bad');
   });
 });
 

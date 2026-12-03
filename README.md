@@ -1,7 +1,15 @@
 # Claude Usage Bars
 
 Two bars, 5-hour session and weekly limit, each showing **usage %** (fill) vs **elapsed time %** of the window (marker).
-Green: usage ≤ time. Yellow: up to `warnMargin` points above. Red: beyond.
+
+- White: usage at or below elapsed time.
+- Green: ahead of elapsed time by at most `yellowThreshold` (default 10%).
+- Yellow: ahead by at most `redThreshold` (default 25%).
+- Red: further ahead.
+
+By default (`thresholdBase: remaining`) the thresholds are a percentage of the time left in the window, so they tighten
+as the reset nears: with 60% elapsed, 10% of the remaining 40 allows 4 points ahead. Set `thresholdBase` to `total` to
+count them in points of the whole window instead.
 
 - Status bar (right): `5h ████┃█░░░░ 62% ⏱40%`. Hover for details, click to refresh.
 - Explorer view "Claude Usage": graphic bars (drag it anywhere, e.g. next to the Claude chat).

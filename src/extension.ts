@@ -3,8 +3,8 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { WINDOWS, fmtRemain, textBar, windowState } from './usage';
-import type { Level, UsageData, WindowState } from './usage';
+import { DEFAULT_THRESHOLDS, WINDOWS, fmtRemain, textBar, windowState } from './usage';
+import type { Level, Thresholds, UsageData, WindowState } from './usage';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const SECRET_KEY = 'claudeUsage.manualToken';
@@ -91,7 +91,17 @@ async function fetchUsage(force = false): Promise<void> {
   render();
 }
 
-const LEVEL_COLOR: Record<Level, string> = {
+function thresholds(): Thresholds {
+  return {
+    yellow: cfg<number>('yellowThreshold') ?? DEFAULT_THRESHOLDS.yellow,
+    red: cfg<number>('redThreshold') ?? DEFAULT_THRESHOLDS.red,
+    base: cfg<Thresholds['base']>('thresholdBase') === 'total' ? 'total' : 'remaining',
+  };
+}
+
+/** Theme color per level; undefined keeps the status bar's own foreground (white in most themes). */
+const LEVEL_COLOR: Record<Level, string | undefined> = {
+  under: undefined,
   ok: 'charts.green',
   warn: 'charts.yellow',
   bad: 'charts.red',
@@ -106,8 +116,8 @@ interface ViewMessage {
 
 // ---------- rendering ----------
 function render(): void {
-  const margin = cfg<number>('warnMargin') ?? 10;
-  const states = WINDOWS.map((w) => windowState(w, lastData, margin));
+  const limits = thresholds();
+  const states = WINDOWS.map((w) => windowState(w, lastData, limits));
   const fetched = lastFetch ? new Date(lastFetch).toLocaleTimeString() : 'never';
 
   states.forEach((st, i) => {
@@ -124,7 +134,8 @@ function render(): void {
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
     item.text = `${st.label} ${textBar(st)} ${Math.round(st.used)}% ⏱${t}`;
-    item.color = new vscode.ThemeColor(LEVEL_COLOR[st.level]);
+    const color = LEVEL_COLOR[st.level];
+    item.color = color ? new vscode.ThemeColor(color) : undefined;
     const pace =
       st.time == null
         ? '—'
@@ -154,6 +165,7 @@ function viewHtml(): string {
   .nums { font-variant-numeric: tabular-nums; }
   .track { position: relative; height: 12px; border-radius: 3px; background: var(--vscode-editorWidget-border, rgba(128,128,128,.25)); overflow: visible; }
   .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+  .under { background: var(--vscode-foreground); }
   .ok   { background: var(--vscode-charts-green); }
   .warn { background: var(--vscode-charts-yellow); }
   .bad  { background: var(--vscode-charts-red); }

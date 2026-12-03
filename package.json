@@ -72,10 +72,32 @@
           "default": "",
           "description": "Path to Claude Code's .credentials.json. Empty = $CLAUDE_CONFIG_DIR/.credentials.json or ~/.claude/.credentials.json."
         },
-        "claudeUsage.warnMargin": {
+        "claudeUsage.yellowThreshold": {
           "type": "number",
           "default": 10,
-          "description": "Usage this many points above elapsed time turns yellow; beyond it, red."
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from green to yellow, in % (see `#claudeUsage.thresholdBase#`). At or below elapsed time, the bar is white."
+        },
+        "claudeUsage.redThreshold": {
+          "type": "number",
+          "default": 25,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from yellow to red, in % (see `#claudeUsage.thresholdBase#`)."
+        },
+        "claudeUsage.thresholdBase": {
+          "type": "string",
+          "enum": [
+            "remaining",
+            "total"
+          ],
+          "enumDescriptions": [
+            "Thresholds are a % of the time left in the window: 10% with 60% of the window elapsed allows 4 points ahead.",
+            "Thresholds are points of the whole window: 10% always allows 10 points ahead."
+          ],
+          "default": "remaining",
+          "description": "What the yellow and red thresholds are a percentage of."
         }
       }
     }
