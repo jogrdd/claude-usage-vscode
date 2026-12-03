@@ -1,0 +1,22 @@
+# Everything not listed here ends up in the .vsix. The bundle in dist/ is self-contained.
+.devcontainer/**
+.github/**
+.vscode/**
+.vscode-test/**
+src/**
+test/**
+out/**
+node_modules/**
+**/*.map
+**/*.ts
+.editorconfig
+.nvmrc
+.gitattributes
+.gitignore
+.prettierignore
+.prettierrc.json
+esbuild.mjs
+eslint.config.mjs
+tsconfig.json
+CONTRIBUTING.md
+*.vsix

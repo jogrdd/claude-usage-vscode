@@ -1,0 +1,113 @@
+{
+  "name": "claude-usage-bars",
+  "displayName": "Claude Usage Bars",
+  "description": "Shows Claude plan usage (5h session and weekly) against elapsed time in each window.",
+  "version": "0.1.0",
+  "publisher": "jogrdd",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jogrdd/claude-usage-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jogrdd/claude-usage-vscode/issues"
+  },
+  "homepage": "https://github.com/jogrdd/claude-usage-vscode#readme",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "usage",
+    "status bar"
+  ],
+  "extensionKind": [
+    "workspace",
+    "ui"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "claudeUsage.refresh",
+        "title": "Claude Usage: Refresh now"
+      },
+      {
+        "command": "claudeUsage.setToken",
+        "title": "Claude Usage: Set OAuth token manually"
+      },
+      {
+        "command": "claudeUsage.clearToken",
+        "title": "Claude Usage: Clear manual token"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "type": "webview",
+          "id": "claudeUsage.view",
+          "name": "Claude Usage",
+          "icon": "$(graph)"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Claude Usage Bars",
+      "properties": {
+        "claudeUsage.pollSeconds": {
+          "type": "number",
+          "default": 120,
+          "minimum": 30,
+          "description": "How often usage is fetched from the server (seconds). Elapsed time is updated locally every 30 s."
+        },
+        "claudeUsage.credentialsPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to Claude Code's .credentials.json. Empty = $CLAUDE_CONFIG_DIR/.credentials.json or ~/.claude/.credentials.json."
+        },
+        "claudeUsage.warnMargin": {
+          "type": "number",
+          "default": 10,
+          "description": "Usage this many points above elapsed time turns yellow; beyond it, red."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "build:prod": "node esbuild.mjs --production",
+    "watch": "node esbuild.mjs --watch",
+    "watch:tsc": "tsc --watch --project tsconfig.json",
+    "typecheck": "tsc --project tsconfig.json",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
+    "vscode:prepublish": "npm run build:prod",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^20.19.43",
+    "@types/vscode": "~1.85.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "@vscode/vsce-sign": false
+  }
+}

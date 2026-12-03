@@ -1,0 +1,27 @@
+// For format details, see https://aka.ms/devcontainer.json.
+{
+  "name": "claude-usage-vscode",
+  // Node 24 + TypeScript tooling on Debian trixie.
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:5-24-trixie",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "editorconfig.editorconfig",
+        "Anthropic.claude-code",
+        "ms-azuretools.vscode-containers"
+      ]
+    }
+  },
+
+  // Persist Claude Code sessions, memory, settings and auth across rebuilds.
+  "mounts": ["source=claude-code-config,target=/home/node/.claude,type=volume"],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/node/.claude"
+  },
+
+  // The volume is created root-owned on first use; hand it to the node user, then install deps.
+  "postCreateCommand": "sudo chown -R node:node /home/node/.claude && npm ci"
+}

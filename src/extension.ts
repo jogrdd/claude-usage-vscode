@@ -1,0 +1,264 @@
+// Claude Usage Bars — usage % vs elapsed-time % for the 5h and weekly windows.
+import * as vscode from 'vscode';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { WINDOWS, fmtRemain, textBar, windowState } from './usage';
+import type { Level, UsageData, WindowState } from './usage';
+
+const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
+const SECRET_KEY = 'claudeUsage.manualToken';
+const TICK_MS = 30_000;
+
+let ctx: vscode.ExtensionContext;
+let statusItems: vscode.StatusBarItem[] = [];
+let view: vscode.WebviewView | undefined;
+let lastData: UsageData | null = null;
+let lastError: string | null = null;
+let lastFetch = 0;
+let pollTimer: NodeJS.Timeout | undefined;
+let tickTimer: NodeJS.Timeout | undefined;
+let backoffUntil = 0;
+
+// ---------- helpers ----------
+const cfg = <T>(k: string): T | undefined =>
+  vscode.workspace.getConfiguration('claudeUsage').get<T>(k);
+
+function credentialsPath(): string {
+  const p = cfg<string>('credentialsPath');
+  if (p) return p.replace(/^~(?=$|\/)/, os.homedir());
+  const dir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  return path.join(dir, '.credentials.json');
+}
+
+interface ClaudeAiOauth {
+  accessToken?: string;
+  expiresAt?: number;
+}
+
+async function getToken(): Promise<{ token: string; source: string }> {
+  const manual = await ctx.secrets.get(SECRET_KEY);
+  if (manual) return { token: manual, source: 'manual token' };
+  const file = credentialsPath();
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch {
+    throw new Error(
+      `No credentials at ${file}. Log in to Claude Code (in this ${vscode.env.remoteName ? 'container' : 'machine'}) or set a token manually.`,
+    );
+  }
+  let o: ClaudeAiOauth | undefined;
+  try {
+    o = (JSON.parse(raw) as { claudeAiOauth?: ClaudeAiOauth }).claudeAiOauth;
+  } catch {
+    throw new Error(`Cannot parse ${file}.`);
+  }
+  if (!o || !o.accessToken)
+    throw new Error(`No claude.ai login in ${file} (API key login has no plan limits).`);
+  if (o.expiresAt && o.expiresAt < Date.now())
+    throw new Error('OAuth token expired. Send any message in Claude Code to refresh it.');
+  return { token: o.accessToken, source: file };
+}
+
+async function fetchUsage(force = false): Promise<void> {
+  if (!force && Date.now() < backoffUntil) return;
+  try {
+    const { token } = await getToken();
+    const res = await fetch(USAGE_URL, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'anthropic-beta': 'oauth-2025-04-20',
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.status === 401)
+      throw new Error('Token rejected (401). Send a message in Claude Code to refresh it.');
+    if (res.status === 403) throw new Error('Forbidden (403): this login cannot read plan usage.');
+    if (res.status === 429) {
+      backoffUntil = Date.now() + 5 * 60_000;
+      throw new Error('Rate limited (429), retrying in 5 min.');
+    }
+    if (!res.ok) throw new Error(`Usage request failed: HTTP ${res.status}`);
+    lastData = (await res.json()) as UsageData;
+    lastError = null;
+    lastFetch = Date.now();
+  } catch (e) {
+    const err = e as Error;
+    lastError = err.name === 'TimeoutError' ? 'Usage request timed out.' : err.message;
+  }
+  render();
+}
+
+const LEVEL_COLOR: Record<Level, string> = {
+  ok: 'charts.green',
+  warn: 'charts.yellow',
+  bad: 'charts.red',
+};
+
+/** Message posted to the webview on every render. */
+interface ViewMessage {
+  states: (WindowState | null)[];
+  error: string | null;
+  fetched: string;
+}
+
+// ---------- rendering ----------
+function render(): void {
+  const margin = cfg<number>('warnMargin') ?? 10;
+  const states = WINDOWS.map((w) => windowState(w, lastData, margin));
+  const fetched = lastFetch ? new Date(lastFetch).toLocaleTimeString() : 'never';
+
+  states.forEach((st, i) => {
+    const item = statusItems[i];
+    if (!st) {
+      item.text =
+        i === 0 ? (lastError ? '$(warning) Claude usage' : '$(sync~spin) Claude usage') : '';
+      item.color = undefined;
+      if (i === 0) {
+        item.tooltip = lastError || 'Loading…';
+        item.show();
+      } else item.hide();
+      return;
+    }
+    const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
+    item.text = `${st.label} ${textBar(st)} ${Math.round(st.used)}% ⏱${t}`;
+    item.color = new vscode.ThemeColor(LEVEL_COLOR[st.level]);
+    const pace =
+      st.time == null
+        ? '—'
+        : (st.used - st.time >= 0 ? '+' : '') + (st.used - st.time).toFixed(0) + ' pts';
+    item.tooltip = new vscode.MarkdownString(
+      `**Claude ${st.label === '5h' ? '5-hour session' : 'weekly'} limit**\n\n` +
+        `- Usage: **${st.used.toFixed(1)}%**\n` +
+        `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n` +
+        `- Pace: ${pace}\n\n` +
+        `_Fetched ${fetched}${lastError ? ` · ⚠ ${lastError}` : ''} · click to refresh_`,
+    );
+    item.show();
+  });
+
+  if (view)
+    void view.webview.postMessage({ states, error: lastError, fetched } satisfies ViewMessage);
+}
+
+function viewHtml(): string {
+  return /* html */ `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<style>
+  body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 6px 4px; }
+  .row { margin-bottom: 14px; }
+  .head { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .title { font-weight: 600; }
+  .nums { font-variant-numeric: tabular-nums; }
+  .track { position: relative; height: 12px; border-radius: 3px; background: var(--vscode-editorWidget-border, rgba(128,128,128,.25)); overflow: visible; }
+  .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+  .ok   { background: var(--vscode-charts-green); }
+  .warn { background: var(--vscode-charts-yellow); }
+  .bad  { background: var(--vscode-charts-red); }
+  .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--vscode-foreground); }
+  .sub { display: flex; justify-content: space-between; opacity: .75; margin-top: 3px; font-size: .92em; }
+  .err { color: var(--vscode-errorForeground); margin-bottom: 10px; }
+  .foot { opacity: .6; font-size: .85em; }
+</style></head><body>
+<div id="root">Loading…</div>
+<script>
+  const fmt = (s) => s == null ? '—' : s >= 86400 ? Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h'
+    : Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m';
+  window.addEventListener('message', ({ data }) => {
+    const { states, error, fetched } = data;
+    let h = error ? '<div class="err">⚠ ' + error.replace(/</g,'&lt;') + '</div>' : '';
+    for (const st of states) {
+      if (!st) continue;
+      const name = st.label === '5h' ? '5-hour session' : 'Weekly';
+      const t = st.time == null ? '—' : Math.round(st.time) + '%';
+      const pace = st.time == null ? '' : ((st.used - st.time >= 0 ? '+' : '') + Math.round(st.used - st.time) + ' pts');
+      h += '<div class="row"><div class="head"><span class="title">' + name + '</span>'
+        + '<span class="nums">' + Math.round(st.used) + '% used · ' + t + ' time</span></div>'
+        + '<div class="track"><div class="fill ' + st.level + '" style="width:' + st.used + '%"></div>'
+        + (st.time == null ? '' : '<div class="mark" style="left:' + st.time + '%"></div>') + '</div>'
+        + '<div class="sub"><span>resets in ' + fmt(st.remain) + '</span><span>' + pace + '</span></div></div>';
+    }
+    h += '<div class="foot">Bar = usage · line = elapsed time · fetched ' + fetched + '</div>';
+    document.getElementById('root').innerHTML = h;
+  });
+</script></body></html>`;
+}
+
+// ---------- lifecycle ----------
+function schedule(): void {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(
+    () => void fetchUsage(),
+    Math.max(30, cfg<number>('pollSeconds') || 120) * 1000,
+  );
+}
+
+export function activate(context: vscode.ExtensionContext): void {
+  ctx = context;
+  statusItems = [100.2, 100.1].map((prio) => {
+    const it = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, prio);
+    it.command = 'claudeUsage.refresh';
+    context.subscriptions.push(it);
+    return it;
+  });
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('claudeUsage.refresh', () => fetchUsage(true)),
+    vscode.commands.registerCommand('claudeUsage.setToken', async () => {
+      const t = await vscode.window.showInputBox({
+        prompt: 'Claude OAuth access token (stored in VS Code secret storage)',
+        password: true,
+        ignoreFocusOut: true,
+      });
+      if (t) {
+        await ctx.secrets.store(SECRET_KEY, t.trim());
+        await fetchUsage(true);
+      }
+    }),
+    vscode.commands.registerCommand('claudeUsage.clearToken', async () => {
+      await ctx.secrets.delete(SECRET_KEY);
+      await fetchUsage(true);
+    }),
+    vscode.window.registerWebviewViewProvider('claudeUsage.view', {
+      resolveWebviewView(v) {
+        view = v;
+        v.webview.options = { enableScripts: true };
+        v.webview.html = viewHtml();
+        v.onDidDispose(() => {
+          view = undefined;
+        });
+        v.onDidChangeVisibility(() => v.visible && render());
+        setTimeout(render, 50);
+      },
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('claudeUsage')) {
+        schedule();
+        void fetchUsage(true);
+      }
+    }),
+    {
+      dispose: () => {
+        clearInterval(pollTimer);
+        clearInterval(tickTimer);
+      },
+    },
+  );
+
+  // Refetch soon after Claude Code rewrites its credentials (token refresh / login).
+  try {
+    const f = credentialsPath();
+    fs.watchFile(f, { interval: 10_000 }, () => setTimeout(() => void fetchUsage(true), 2000));
+    context.subscriptions.push({ dispose: () => fs.unwatchFile(f) });
+  } catch {
+    /* ignore */
+  }
+
+  tickTimer = setInterval(render, TICK_MS); // elapsed-time % moves without network
+  schedule();
+  void fetchUsage(true);
+}
+
+export function deactivate(): void {}

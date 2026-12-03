@@ -1,0 +1,41 @@
+# Contributing
+
+## Setup
+
+Open the folder in VS Code and choose **Reopen in Container**. The dev container installs Node 24, the GitHub CLI and the recommended extensions, then runs `npm ci`.
+
+Without the container: Node 24 (see `.nvmrc`), then `npm ci`.
+
+## Develop
+
+Press **F5** (_Run Extension_). It starts the watch build (esbuild + `tsc --watch`) and opens an Extension Development Host window with the extension loaded. After a code change, run **Developer: Reload Window** in that window.
+
+| Script              | What it does                                                    |
+| ------------------- | --------------------------------------------------------------- |
+| `npm run build`     | Bundle `src/extension.ts` into `dist/extension.js` (sourcemaps) |
+| `npm run watch`     | Same, rebuilding on change                                      |
+| `npm run typecheck` | Type-check `src/` and `test/` with `tsc` (no output)            |
+| `npm run lint`      | ESLint                                                          |
+| `npm run format`    | Prettier, rewriting files                                       |
+| `npm test`          | Unit tests (`node --test`, Node's native TypeScript support)    |
+| `npm run check`     | Everything CI checks: typecheck, lint, format, tests            |
+| `npm run package`   | Build in production mode and write the `.vsix`                  |
+
+Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts) so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
+
+To try a packaged build in your own VS Code: `code --install-extension claude-usage-bars-<version>.vsix`.
+
+## CI
+
+- **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): on every push to `main` and every pull request, runs the checks and uploads the `.vsix` as a workflow artifact (kept 30 days).
+- **Release** ([`.github/workflows/release.yml`](.github/workflows/release.yml)): on a `vX.Y.Z` tag, checks that the tag matches `package.json`, packages the `.vsix` and attaches it to a new GitHub Release. Tags with a suffix (`v1.2.0-beta.1`) become pre-releases.
+
+## Release
+
+1. Move the `Unreleased` entries in [`CHANGELOG.md`](CHANGELOG.md) under the new version.
+2. `npm version <patch|minor|major>`: bumps `package.json`, commits and creates the `vX.Y.Z` tag.
+3. `git push --follow-tags`. The Release workflow does the rest.
+
+## AI-assisted development
+
+This project is developed with the help of AI coding agents: code, tests, tooling and documentation may be written by an agent, under the maintainer's direction. Commits carry no AI co-author trailer; this note serves as the disclosure.
