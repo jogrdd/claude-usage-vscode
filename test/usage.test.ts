@@ -13,6 +13,7 @@ import {
   fmtWait,
   levelFor,
   simulatedUsage,
+  simulationStep,
   statusText,
   textBar,
   windowState,
@@ -274,5 +275,40 @@ describe('simulatedUsage', () => {
       seen.add(st.level);
     }
     assert.deepEqual([...seen].sort(), ['bad', 'ok', 'under', 'warn']);
+  });
+});
+
+describe('simulationStep', () => {
+  const PERIOD = 60_000;
+  const CYCLE = PERIOD * WINDOWS.length;
+  const FAIL = 30_000;
+
+  it('runs a normal cycle first', () => {
+    for (const t of [0, PERIOD / 2, CYCLE - 1])
+      assert.deepEqual(simulationStep(t, PERIOD, FAIL, NOW), {
+        data: simulatedUsage(t, PERIOD, NOW),
+        retryInMs: null,
+      });
+  });
+
+  it('then fails, keeping the last usage, until the retry', () => {
+    const last = simulatedUsage(CYCLE - 1, PERIOD, NOW);
+    assert.deepEqual(simulationStep(CYCLE, PERIOD, FAIL, NOW), { data: last, retryInMs: FAIL });
+    assert.deepEqual(simulationStep(CYCLE + FAIL - 1, PERIOD, FAIL, NOW), {
+      data: last,
+      retryInMs: 1,
+    });
+  });
+
+  it('starts a new cycle with the retry', () => {
+    assert.deepEqual(
+      simulationStep(CYCLE + FAIL + PERIOD / 4, PERIOD, FAIL, NOW),
+      simulationStep(PERIOD / 4, PERIOD, FAIL, NOW),
+    );
+  });
+
+  it('never fails without a failure time, as in the preview', () => {
+    for (const t of [CYCLE - 1, CYCLE, CYCLE * 3 + 5])
+      assert.equal(simulationStep(t, PERIOD, 0, NOW).retryInMs, null);
   });
 });

@@ -13,7 +13,7 @@ import {
   fmtAgo,
   fmtRemain,
   fmtWait,
-  simulatedUsage,
+  simulationStep,
   statusText,
   textBar,
   windowState,
@@ -62,6 +62,11 @@ let lastState: SharedState | null = null;
 interface Simulation {
   start: number;
   periodMs: number;
+  /**
+   * Development simulation only: after each cycle, reading the usage fails for this long, to
+   * show the error. 0 in a preview, which never fails.
+   */
+  failMs: number;
   /** Preview only: when it ends and the real usage comes back. */
   endsAt?: number;
 }
@@ -131,6 +136,22 @@ function runClaudeUsage(bin: string): Promise<ClaudeRun> {
   });
 }
 
+/** What the development simulation pretends Claude Code printed when reading the usage fails. */
+const SIM_FAILED_RUN: ClaudeRun = {
+  code: 0,
+  signal: null,
+  stdout:
+    JSON.stringify({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'Failed to load usage data (simulated failure).',
+    }) + '\n',
+  stderr: '',
+};
+const SIM_ERROR =
+  "No plan usage in Claude Code's /usage: Failed to load usage data (simulated failure).";
+
 /** The usage in what `claude -p /usage` printed. Throws an Error that says why there is none. */
 function usageFrom(run: ClaudeRun): UsageData {
   // The timeout kills the process with SIGTERM.
@@ -169,14 +190,19 @@ function devSimulation(context: vscode.ExtensionContext): Simulation | undefined
   const v = process.env[SIM_ENV];
   if (!v || context.extensionMode === vscode.ExtensionMode.Production) return undefined;
   const seconds = Number(v) > 0 ? Number(v) : 30;
-  return { start: Date.now(), periodMs: seconds * 1000 };
+  return { start: Date.now(), periodMs: seconds * 1000, failMs: seconds * 1000 };
 }
 
 /** Runs every window through one simulated cycle, then shows the real usage again. */
 function startPreview(): void {
   const start = Date.now();
   // Window i takes (i + 1) periods: the preview lasts until the slowest one has reset.
-  sim = { start, periodMs: PREVIEW_PERIOD_MS, endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length };
+  sim = {
+    start,
+    periodMs: PREVIEW_PERIOD_MS,
+    failMs: 0,
+    endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length,
+  };
   startTicking();
   render();
 }
@@ -360,6 +386,13 @@ function tooltip(markdown: string): vscode.MarkdownString {
 
 /** Opens what Claude Code printed the last time the usage could not be read. */
 async function showLastError(): Promise<void> {
+  if (devSim) {
+    // The development simulation never runs Claude Code: show what its failure would have written.
+    const content = errorReport(claudeBinary(), SIM_ERROR, Date.now(), SIM_FAILED_RUN);
+    const doc = await vscode.workspace.openTextDocument({ content, language: 'plaintext' });
+    await vscode.window.showTextDocument(doc, { preview: true });
+    return;
+  }
   const file = shared?.errorFile;
   if (!file || !fs.existsSync(file)) {
     void vscode.window.showInformationMessage('Claude Usage: no failure recorded.');
@@ -379,8 +412,14 @@ function render(): void {
   const limits = thresholds();
   const parts = statusParts();
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
-  const data = sim ? simulatedUsage(Date.now() - sim.start, sim.periodMs) : lastData;
-  const error = sim ? null : errorText();
+  const now = Date.now();
+  const step = sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, now);
+  const data = step ? step.data : lastData;
+  const error = !step
+    ? errorText(now)
+    : step.retryInMs == null
+      ? null
+      : `${SIM_ERROR} Retrying in ${fmtWait(step.retryInMs)}.`;
   const states = WINDOWS.map((w) => windowState(w, data, limits));
   const source = sim?.endsAt
     ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`

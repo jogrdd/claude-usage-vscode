@@ -219,3 +219,28 @@ export function simulatedUsage(elapsedMs: number, periodMs: number, now = Date.n
   });
   return data;
 }
+
+/** What the simulation shows at one moment; `retryInMs` is set while reading the usage fails. */
+export interface SimulationStep {
+  data: UsageData;
+  retryInMs: number | null;
+}
+
+/**
+ * One moment of a simulation that loops: every window runs through SIM_CURVE (see
+ * simulatedUsage), then reading the usage fails for `failMs` and the automatic retry starts the
+ * next loop. The failure keeps showing the last usage, as a real one does. With `failMs` 0 it
+ * never fails.
+ */
+export function simulationStep(
+  elapsedMs: number,
+  periodMs: number,
+  failMs: number,
+  now = Date.now(),
+): SimulationStep {
+  // Window i takes (i + 1) periods: a cycle lasts until the slowest one has reset.
+  const cycleMs = periodMs * WINDOWS.length;
+  const t = elapsedMs % (cycleMs + failMs);
+  if (t < cycleMs) return { data: simulatedUsage(t, periodMs, now), retryInMs: null };
+  return { data: simulatedUsage(cycleMs - 1, periodMs, now), retryInMs: cycleMs + failMs - t };
+}
