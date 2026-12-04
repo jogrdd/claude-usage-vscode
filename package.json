@@ -2,7 +2,7 @@
   "name": "claude-usage-bars",
   "displayName": "Claude Usage Bars (Unofficial)",
   "description": "Unofficial, not affiliated with Anthropic. Shows Claude plan usage (5h session and weekly) against elapsed time in each window.",
-  "version": "0.1.0-beta.3",
+  "version": "0.3.1",
   "publisher": "jogrdd",
   "icon": "resources/icon.png",
   "license": "MIT",
