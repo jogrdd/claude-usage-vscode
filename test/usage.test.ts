@@ -125,8 +125,9 @@ describe('fmtRemain', () => {
   it('formats hours and minutes under a day', () => {
     assert.equal(fmtRemain(3 * 3600 + 5 * 60), '3h05');
   });
-  it('formats days and hours from a day up', () => {
-    assert.equal(fmtRemain(2 * 86400 + 7 * 3600), '2d7h');
+  it('formats days to a tenth from a day up', () => {
+    assert.equal(fmtRemain(6 * 86400 + 4 * 3600), '6.2 days');
+    assert.equal(fmtRemain(86400), '1.0 days');
   });
   it('shows a dash when unknown', () => {
     assert.equal(fmtRemain(null), '—');
@@ -141,7 +142,7 @@ describe('fmtAgo', () => {
   });
   it('switches to hours, then days', () => {
     assert.equal(fmtAgo(65 * 60_000), '1h05 ago');
-    assert.equal(fmtAgo(26 * 3600_000), '1d2h ago');
+    assert.equal(fmtAgo(26 * 3600_000), '1.1 days ago');
   });
 });
 

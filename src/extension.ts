@@ -492,7 +492,7 @@ function viewHtml(): string {
     e.preventDefault();
     vscode.postMessage({ command: 'showLastError' });
   });
-  const fmt = (s) => s == null ? '—' : s >= 86400 ? Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h'
+  const fmt = (s) => s == null ? '—' : s >= 86400 ? (s/86400).toFixed(1)+' days'
     : Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m';
   window.addEventListener('message', ({ data }) => {
     const { states, error, fetchedAt } = data;

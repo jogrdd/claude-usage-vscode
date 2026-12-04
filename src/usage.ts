@@ -75,9 +75,10 @@ export function windowState(
   return { ...w, used, time, remain, level: levelFor(used, time, thresholds) };
 }
 
+/** A duration in seconds: "3h05" under a day, then in days to a tenth, "6.2 days". */
 export function fmtRemain(s: number | null): string {
   if (s == null) return '—';
-  if (s >= 86400) return `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600)}h`;
+  if (s >= 86400) return `${(s / 86400).toFixed(1)} days`;
   return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
 }
 
