@@ -440,7 +440,8 @@ function render(): void {
       return;
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
-    item.text = `${sim ? '$(beaker) ' : ''}${statusText(st, parts, style)}`;
+    // The warning marks usage that may be out of date. Each item gets it: the user may hide either.
+    item.text = `${sim ? '$(beaker) ' : ''}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
     const pace =
