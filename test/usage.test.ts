@@ -8,6 +8,7 @@ import {
   DEFAULT_THRESHOLDS,
   WINDOWS,
   barStyle,
+  fmtAgo,
   fmtRemain,
   fmtWait,
   levelFor,
@@ -128,6 +129,18 @@ describe('fmtRemain', () => {
   });
   it('shows a dash when unknown', () => {
     assert.equal(fmtRemain(null), '—');
+  });
+});
+
+describe('fmtAgo', () => {
+  it('says just now under a minute, then counts whole minutes', () => {
+    assert.equal(fmtAgo(0), 'just now');
+    assert.equal(fmtAgo(59_999), 'just now');
+    assert.equal(fmtAgo(2.9 * 60_000), '2 min ago');
+  });
+  it('switches to hours, then days', () => {
+    assert.equal(fmtAgo(65 * 60_000), '1h05 ago');
+    assert.equal(fmtAgo(26 * 3600_000), '1d2h ago');
   });
 });
 

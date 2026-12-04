@@ -90,6 +90,13 @@ export function fmtWait(ms: number): string {
   return min < 60 ? `${min} min` : fmtRemain(min * 60);
 }
 
+/** Time since an event, in ms: "just now", "4 min ago", then as fmtRemain from an hour up. */
+export function fmtAgo(ms: number): string {
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return 'just now';
+  return min < 60 ? `${min} min ago` : `${fmtRemain(min * 60)} ago`;
+}
+
 /** Glyphs of a text bar; the time marker takes a different glyph over the usage fill. */
 export interface BarStyle {
   fill: string;

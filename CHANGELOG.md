@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Open VS Code windows share the usage: it is fetched once per interval for all of them instead of once per window, and a new window shows it at once. Dev containers that mount the same Claude config folder share it too.
 - When the server keeps refusing requests because there are too many, the extension waits a little longer each time, up to an hour, and shows when it will try again.
 
+### Fixed
+
+- In a dev container, the time of the last update showed in UTC. The Explorer view now shows it in your time zone, and the status bar tooltip shows how long ago it was.
+
 ## [0.1.0-beta.1] - 2026-12-03
 
 First beta.

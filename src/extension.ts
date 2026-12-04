@@ -9,6 +9,7 @@ import {
   DEFAULT_THRESHOLDS,
   WINDOWS,
   barStyle,
+  fmtAgo,
   fmtRemain,
   fmtWait,
   simulatedUsage,
@@ -303,8 +304,14 @@ const LEVEL_COLOR: Record<Level, string | undefined> = {
 interface ViewMessage {
   states: (WindowState | null)[];
   error: string | null;
-  /** Where the data comes from, e.g. "fetched 14:02:10". */
+  /** Where the data comes from, e.g. "fetched 2 min ago". */
   source: string;
+  /**
+   * When the real usage was fetched (epoch ms), null in a simulation or before any fetch. The
+   * view shows it as a local time: it runs in the VS Code UI, which knows the user's time zone,
+   * unlike the extension host (UTC in most containers).
+   */
+  fetchedAt: number | null;
 }
 
 // ---------- rendering ----------
@@ -326,7 +333,7 @@ function render(): void {
     ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`
     : sim
       ? 'simulated data'
-      : `fetched ${lastFetch ? new Date(lastFetch).toLocaleTimeString() : 'never'}`;
+      : `fetched ${lastFetch ? fmtAgo(Date.now() - lastFetch) : 'never'}`;
   const click = sim?.endsAt ? 'end the preview' : sim ? 'restart' : 'refresh';
 
   states.forEach((st, i) => {
@@ -359,7 +366,9 @@ function render(): void {
     item.show();
   });
 
-  if (view) void view.webview.postMessage({ states, error, source } satisfies ViewMessage);
+  const fetchedAt = sim || !lastFetch ? null : lastFetch;
+  if (view)
+    void view.webview.postMessage({ states, error, source, fetchedAt } satisfies ViewMessage);
 }
 
 function viewHtml(): string {
@@ -387,7 +396,8 @@ function viewHtml(): string {
   const fmt = (s) => s == null ? '—' : s >= 86400 ? Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h'
     : Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m';
   window.addEventListener('message', ({ data }) => {
-    const { states, error, source } = data;
+    const { states, error, fetchedAt } = data;
+    const source = fetchedAt ? 'fetched ' + new Date(fetchedAt).toLocaleTimeString() : data.source;
     let h = error ? '<div class="err">⚠ ' + error.replace(/</g,'&lt;') + '</div>' : '';
     for (const st of states) {
       if (!st) continue;
