@@ -204,6 +204,14 @@ function interpolate(curve: typeof SIM_CURVE, x: number): number {
   return curve[curve.length - 1][1];
 }
 
+/** A simulated window `phase` (0–1) of the way through SIM_CURVE, its reset time to match. */
+function simulatedWindow(w: WindowDef, phase: number, now: number): UsageWindowData {
+  return {
+    utilization: interpolate(SIM_CURVE, phase * 100),
+    resets_at: new Date(now + (1 - phase) * w.seconds * 1000).toISOString(),
+  };
+}
+
 /**
  * Fake usage response where every window runs through SIM_CURVE in `periodMs` of real time,
  * then resets. The weekly window runs at half speed, so both start from reset at elapsedMs 0
@@ -212,11 +220,8 @@ function interpolate(curve: typeof SIM_CURVE, x: number): number {
 export function simulatedUsage(elapsedMs: number, periodMs: number, now = Date.now()): UsageData {
   const data: UsageData = {};
   WINDOWS.forEach((w, i) => {
-    const phase = (elapsedMs / (periodMs * (i + 1))) % 1;
-    data[w.key] = {
-      utilization: interpolate(SIM_CURVE, phase * 100),
-      resets_at: new Date(now + (1 - phase) * w.seconds * 1000).toISOString(),
-    };
+    const runMs = periodMs * (i + 1);
+    data[w.key] = simulatedWindow(w, (elapsedMs % runMs) / runMs, now);
   });
   return data;
 }
@@ -232,16 +237,30 @@ export interface SimulationStep {
  * simulatedUsage), then reading the usage fails for `failMs` and the automatic retry starts the
  * next loop. The failure keeps showing the last usage, as a real one does. With `failMs` 0 it
  * never fails.
+ *
+ * A window that resets within the loop (the 5-hour one) then stays unstarted, at 0% with no
+ * reset time, for `unstartedMs` before it runs through SIM_CURVE again; it may stay so until
+ * the loop ends. With `unstartedMs` 0 every window follows simulatedUsage.
  */
 export function simulationStep(
   elapsedMs: number,
   periodMs: number,
   failMs: number,
+  unstartedMs: number,
   now = Date.now(),
 ): SimulationStep {
   // Window i takes (i + 1) periods: a cycle lasts until the slowest one has reset.
   const cycleMs = periodMs * WINDOWS.length;
   const t = elapsedMs % (cycleMs + failMs);
-  if (t < cycleMs) return { data: simulatedUsage(t, periodMs, now), retryInMs: null };
-  return { data: simulatedUsage(cycleMs - 1, periodMs, now), retryInMs: cycleMs + failMs - t };
+  const failing = t >= cycleMs;
+  const at = failing ? cycleMs - 1 : t;
+  const data: UsageData = {};
+  WINDOWS.forEach((w, i) => {
+    const runMs = periodMs * (i + 1);
+    const sinceReset = at % runMs;
+    if (at < runMs) data[w.key] = simulatedWindow(w, sinceReset / runMs, now);
+    else if (sinceReset < unstartedMs) data[w.key] = { utilization: 0, resets_at: null };
+    else data[w.key] = simulatedWindow(w, (sinceReset - unstartedMs) / runMs, now);
+  });
+  return { data, retryInMs: failing ? cycleMs + failMs - t : null };
 }

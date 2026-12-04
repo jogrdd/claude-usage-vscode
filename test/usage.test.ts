@@ -286,7 +286,7 @@ describe('simulationStep', () => {
 
   it('runs a normal cycle first', () => {
     for (const t of [0, PERIOD / 2, CYCLE - 1])
-      assert.deepEqual(simulationStep(t, PERIOD, FAIL, NOW), {
+      assert.deepEqual(simulationStep(t, PERIOD, FAIL, 0, NOW), {
         data: simulatedUsage(t, PERIOD, NOW),
         retryInMs: null,
       });
@@ -294,8 +294,8 @@ describe('simulationStep', () => {
 
   it('then fails, keeping the last usage, until the retry', () => {
     const last = simulatedUsage(CYCLE - 1, PERIOD, NOW);
-    assert.deepEqual(simulationStep(CYCLE, PERIOD, FAIL, NOW), { data: last, retryInMs: FAIL });
-    assert.deepEqual(simulationStep(CYCLE + FAIL - 1, PERIOD, FAIL, NOW), {
+    assert.deepEqual(simulationStep(CYCLE, PERIOD, FAIL, 0, NOW), { data: last, retryInMs: FAIL });
+    assert.deepEqual(simulationStep(CYCLE + FAIL - 1, PERIOD, FAIL, 0, NOW), {
       data: last,
       retryInMs: 1,
     });
@@ -303,13 +303,88 @@ describe('simulationStep', () => {
 
   it('starts a new cycle with the retry', () => {
     assert.deepEqual(
-      simulationStep(CYCLE + FAIL + PERIOD / 4, PERIOD, FAIL, NOW),
-      simulationStep(PERIOD / 4, PERIOD, FAIL, NOW),
+      simulationStep(CYCLE + FAIL + PERIOD / 4, PERIOD, FAIL, 0, NOW),
+      simulationStep(PERIOD / 4, PERIOD, FAIL, 0, NOW),
     );
   });
 
   it('never fails without a failure time, as in the preview', () => {
     for (const t of [CYCLE - 1, CYCLE, CYCLE * 3 + 5])
-      assert.equal(simulationStep(t, PERIOD, 0, NOW).retryInMs, null);
+      assert.equal(simulationStep(t, PERIOD, 0, 0, NOW).retryInMs, null);
+  });
+
+  describe('with a 5-hour window that stays unstarted after its reset', () => {
+    const P = 30_000;
+    const F = 30_000;
+    const GAP = 10_000;
+    const step = (t: number, gap = GAP) => simulationStep(t, P, F, gap, NOW);
+    const five = (t: number, gap = GAP) =>
+      windowState(FIVE_HOUR, step(t, gap).data, undefined, NOW);
+    const UNSTARTED = { utilization: 0, resets_at: null };
+
+    it('runs the first 5-hour session from the start of the loop', () => {
+      assert.deepEqual(five(0), {
+        ...FIVE_HOUR,
+        used: 0,
+        time: 0,
+        remain: FIVE_HOUR.seconds,
+        level: 'under',
+      });
+      const half = five(15_000);
+      assert.equal(half?.time, 50);
+      assert.equal(half?.used, 90);
+      const end = five(29_999);
+      assert.ok(end && end.remain != null && end.remain < 1);
+      assert.ok(end.used > 99.9);
+    });
+
+    it('then shows the 5-hour session unstarted for the gap', () => {
+      assert.deepEqual(step(30_000).data.five_hour, UNSTARTED);
+      assert.deepEqual(step(39_999).data.five_hour, UNSTARTED);
+    });
+
+    it('starts the second 5-hour session once the gap is over', () => {
+      assert.deepEqual(five(40_000), {
+        ...FIVE_HOUR,
+        used: 0,
+        time: 0,
+        remain: FIVE_HOUR.seconds,
+        level: 'under',
+      });
+      assert.equal(five(55_000)?.time, 50);
+    });
+
+    it('keeps the 5-hour usage reached at the end of the loop during the failure', () => {
+      for (const t of [60_000, 89_999]) {
+        const s = step(t);
+        assert.ok(s.retryInMs != null);
+        const st = windowState(FIVE_HOUR, s.data, undefined, NOW);
+        // 20 s into a 30 s session: two thirds of the window, on the flat part of the curve.
+        assert.equal(st?.used, 90);
+        assert.equal(Math.round(st?.time ?? -1), 67);
+      }
+    });
+
+    it('leaves the weekly window as it is without the gap', () => {
+      for (const t of [0, 15_000, 30_000, 35_000, 45_000, 59_999])
+        assert.deepEqual(step(t).data.seven_day, simulatedUsage(t, P, NOW).seven_day);
+      for (const t of [60_000, 89_999])
+        assert.deepEqual(step(t).data.seven_day, simulatedUsage(59_999, P, NOW).seven_day);
+    });
+
+    it('restarts the 5-hour session at once in the next loop', () => {
+      assert.deepEqual(five(90_000), {
+        ...FIVE_HOUR,
+        used: 0,
+        time: 0,
+        remain: FIVE_HOUR.seconds,
+        level: 'under',
+      });
+    });
+
+    it('stays unstarted until the failure when the gap is as long as a session', () => {
+      for (const t of [30_000, 59_999, 60_000, 89_999])
+        assert.deepEqual(step(t, P).data.five_hour, UNSTARTED);
+    });
   });
 });

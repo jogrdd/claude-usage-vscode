@@ -38,6 +38,8 @@ const FORCED_MIN_AGE_MS = 15_000;
 /** Set by the "Run Extension (simulated usage)" launch config: seconds per simulated window. */
 const SIM_ENV = 'CLAUDE_USAGE_SIMULATE';
 const SIM_TICK_MS = 1000;
+/** How long the development simulation shows an unstarted 5-hour session, whatever the period. */
+const SIM_UNSTARTED_MS = 10_000;
 /** Seconds per 5-hour window in the preview; the weekly window takes twice as long. */
 const PREVIEW_PERIOD_MS = 30_000;
 
@@ -67,6 +69,11 @@ interface Simulation {
    * show the error. 0 in a preview, which never fails.
    */
   failMs: number;
+  /**
+   * Development simulation only: after its reset within a cycle, the 5-hour window stays
+   * unstarted for this long, to show a session that has not started. 0 in a preview.
+   */
+  unstartedMs: number;
   /** Preview only: when it ends and the real usage comes back. */
   endsAt?: number;
 }
@@ -190,7 +197,12 @@ function devSimulation(context: vscode.ExtensionContext): Simulation | undefined
   const v = process.env[SIM_ENV];
   if (!v || context.extensionMode === vscode.ExtensionMode.Production) return undefined;
   const seconds = Number(v) > 0 ? Number(v) : 30;
-  return { start: Date.now(), periodMs: seconds * 1000, failMs: seconds * 1000 };
+  return {
+    start: Date.now(),
+    periodMs: seconds * 1000,
+    failMs: seconds * 1000,
+    unstartedMs: SIM_UNSTARTED_MS,
+  };
 }
 
 /** Runs every window through one simulated cycle, then shows the real usage again. */
@@ -201,6 +213,7 @@ function startPreview(): void {
     start,
     periodMs: PREVIEW_PERIOD_MS,
     failMs: 0,
+    unstartedMs: 0,
     endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length,
   };
   startTicking();
@@ -413,7 +426,8 @@ function render(): void {
   const parts = statusParts();
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
-  const step = sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, now);
+  const step =
+    sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, sim.unstartedMs, now);
   const data = step ? step.data : lastData;
   const error = !step
     ? errorText(now)
