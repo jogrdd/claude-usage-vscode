@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- A setting to hide the 5-hour session while none is running (`hideUnstartedSession`). The weekly limit always shows.
+
 ## [0.3.2] - 2026-12-04
 
 ### Added

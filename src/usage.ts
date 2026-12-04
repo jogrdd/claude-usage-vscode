@@ -75,6 +75,42 @@ export function windowState(
   return { ...w, used, time, remain, level: levelFor(used, time, thresholds) };
 }
 
+/**
+ * A window that has not started: 0% used and no reset time, as /usage reports the 5-hour session
+ * while none is running. Any usage above 0% counts as started, even without a reset time.
+ */
+export function isUnstarted(st: WindowState): boolean {
+  return st.used === 0 && st.remain == null;
+}
+
+/** What the status bar and the view show of the window states. */
+export interface ShownStates {
+  /** One entry per window, as in WINDOWS: null when it has no data or is hidden. */
+  states: (WindowState | null)[];
+  /** The status bar shows its loading or warning item in place of the 5-hour one. */
+  placeholder: boolean;
+}
+
+/**
+ * Hides the 5-hour session while it has not started, when `hideUnstarted` is set and another
+ * window has data, so the display is never left empty; the weekly window always shows. The
+ * status bar shows its placeholder when the 5-hour session has no data.
+ */
+export function shownStates(
+  states: readonly (WindowState | null)[],
+  hideUnstarted: boolean,
+): ShownStates {
+  const i = WINDOWS.findIndex((w) => w.key === 'five_hour');
+  const five = states[i];
+  const hidden =
+    hideUnstarted &&
+    five != null &&
+    isUnstarted(five) &&
+    states.some((st, j) => j !== i && st != null);
+  const shown = states.map((st, j) => (hidden && j === i ? null : st));
+  return { states: shown, placeholder: five == null };
+}
+
 /** A duration in seconds: "3h05" under a day, then in days to a tenth, "6.2 days". */
 export function fmtRemain(s: number | null): string {
   if (s == null) return '—';

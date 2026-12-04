@@ -11,14 +11,16 @@ import {
   fmtAgo,
   fmtRemain,
   fmtWait,
+  isUnstarted,
   levelFor,
+  shownStates,
   simulatedUsage,
   simulationStep,
   statusText,
   textBar,
   windowState,
 } from '../src/usage.ts';
-import type { BarStyle, Thresholds } from '../src/usage.ts';
+import type { BarStyle, Thresholds, UsageData, WindowState } from '../src/usage.ts';
 
 const [FIVE_HOUR, SEVEN_DAY] = WINDOWS;
 const NOW = Date.parse('2026-01-01T12:00:00Z');
@@ -118,6 +120,92 @@ describe('levelFor', () => {
     const t: Thresholds = { yellow: 20, red: 10, base: 'total' };
     assert.equal(levelFor(65, 50, t), 'ok');
     assert.equal(levelFor(75, 50, t), 'bad');
+  });
+});
+
+describe('isUnstarted', () => {
+  const state = (d: UsageData[string]) => windowState(FIVE_HOUR, { five_hour: d }, undefined, NOW);
+
+  it('is true at 0% with no reset time, missing or unreadable', () => {
+    for (const d of [{ utilization: 0, resets_at: null }, { utilization: 0 }]) {
+      const st = state(d);
+      assert.ok(st);
+      assert.equal(isUnstarted(st), true);
+    }
+  });
+
+  it('is false with any usage, or with a reset time', () => {
+    for (const d of [
+      { utilization: 4, resets_at: null },
+      { utilization: 0.1 },
+      { utilization: 0, resets_at: inSeconds(3600) },
+    ]) {
+      const st = state(d);
+      assert.ok(st);
+      assert.equal(isUnstarted(st), false);
+    }
+  });
+});
+
+describe('shownStates', () => {
+  const st = (w: typeof FIVE_HOUR, used: number, remain: number | null): WindowState => ({
+    ...w,
+    used,
+    time: remain == null ? null : 50,
+    remain,
+    level: 'under',
+  });
+  const unstarted = st(FIVE_HOUR, 0, null);
+  const week = st(SEVEN_DAY, 30, 86400);
+
+  it('hides an unstarted 5-hour session when asked, and keeps the weekly limit', () => {
+    assert.deepEqual(shownStates([unstarted, week], true), {
+      states: [null, week],
+      placeholder: false,
+    });
+  });
+
+  it('shows an unstarted 5-hour session when not asked to hide it', () => {
+    assert.deepEqual(shownStates([unstarted, week], false), {
+      states: [unstarted, week],
+      placeholder: false,
+    });
+  });
+
+  it('shows a started 5-hour session, with usage but no reset time or at 0% with one', () => {
+    for (const five of [st(FIVE_HOUR, 4, null), st(FIVE_HOUR, 0, 3600)])
+      assert.deepEqual(shownStates([five, week], true), {
+        states: [five, week],
+        placeholder: false,
+      });
+  });
+
+  it('shows an unstarted 5-hour session when the weekly limit has no data, without the placeholder', () => {
+    assert.deepEqual(shownStates([unstarted, null], true), {
+      states: [unstarted, null],
+      placeholder: false,
+    });
+  });
+
+  it('asks for the placeholder when the 5-hour session has no data, as before', () => {
+    for (const hide of [true, false]) {
+      assert.deepEqual(shownStates([null, week], hide), {
+        states: [null, week],
+        placeholder: true,
+      });
+      assert.deepEqual(shownStates([null, null], hide), {
+        states: [null, null],
+        placeholder: true,
+      });
+    }
+  });
+
+  it('never hides the weekly limit, even at 0% with no reset time', () => {
+    const idleWeek = st(SEVEN_DAY, 0, null);
+    assert.deepEqual(shownStates([unstarted, idleWeek], true), {
+      states: [null, idleWeek],
+      placeholder: false,
+    });
   });
 });
 

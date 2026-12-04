@@ -24,6 +24,7 @@ real usage again; click the status bar to end the preview sooner.
   Run **Claude Usage: Choose bar style** to try the bar styles live in the status bar (`statusBar.barStyle`).
   Move it to the left side with `statusBar.alignment`, and past other extensions' items with `statusBar.priority`
   (the higher, the further left). An item you hid from the status bar's right-click menu shows again after a move.
+  Set `hideUnstartedSession` to hide the 5-hour session, in the status bar and the view, while none is running.
 - View "Claude Usage" in the secondary side bar (right): graphic bars. Drag it anywhere, e.g. under the Claude Code
   chat; VS Code remembers where you put it. Before VS Code 1.106 the view is in the Explorer.
 

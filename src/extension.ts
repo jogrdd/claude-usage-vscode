@@ -13,6 +13,7 @@ import {
   fmtAgo,
   fmtRemain,
   fmtWait,
+  shownStates,
   simulationStep,
   statusText,
   textBar,
@@ -434,7 +435,10 @@ function render(): void {
     : step.retryInMs == null
       ? null
       : `${SIM_ERROR} Retrying in ${fmtWait(step.retryInMs)}.`;
-  const states = WINDOWS.map((w) => windowState(w, data, limits));
+  const { states, placeholder } = shownStates(
+    WINDOWS.map((w) => windowState(w, data, limits)),
+    cfg<boolean>('hideUnstartedSession') ?? false,
+  );
   const source = sim?.endsAt
     ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`
     : sim
@@ -445,9 +449,10 @@ function render(): void {
   states.forEach((st, i) => {
     const item = statusItems[i];
     if (!st) {
-      item.text = i === 0 ? (error ? '$(warning) Claude usage' : '$(sync~spin) Claude usage') : '';
-      item.color = undefined;
-      if (i === 0) {
+      // While the 5-hour session has no data, its item shows the loading or warning placeholder.
+      if (i === 0 && placeholder) {
+        item.text = error ? '$(warning) Claude usage' : '$(sync~spin) Claude usage';
+        item.color = undefined;
         item.tooltip = error ? tooltip(`⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}`) : 'Loading…';
         item.show();
       } else item.hide();
