@@ -4,6 +4,8 @@
 
 Two bars, 5-hour session and weekly limit, each showing **usage %** (fill) vs **elapsed time %** of the window (marker).
 
+![The two bars in the status bar and in the Claude Usage view, with the details of the weekly limit on hover](resources/screenshot.png)
+
 - White: usage at or below elapsed time.
 - Green: ahead of elapsed time by at most `yellowThreshold` (default 15%).
 - Yellow: ahead by at most `redThreshold` (default 50%).

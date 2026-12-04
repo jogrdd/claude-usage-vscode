@@ -21,3 +21,5 @@ tsconfig.json
 CONTRIBUTING.md
 *.vsix
 resources/icon.svg
+# The README links it from GitHub.
+resources/screenshot.png
