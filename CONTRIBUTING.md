@@ -2,7 +2,7 @@
 
 ## Setup
 
-Open the folder in VS Code and choose **Reopen in Container**. The dev container installs Node 24, the GitHub CLI and the recommended extensions, then runs `npm ci`.
+Open the folder in VS Code and choose **Reopen in Container**. The dev container installs Node 24 and the recommended extensions, then runs `npm ci`.
 
 Without the container: Node 24 (see `.nvmrc`), then `npm ci`.
 
