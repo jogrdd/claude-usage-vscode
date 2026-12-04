@@ -15,9 +15,11 @@ To see the colors your thresholds give, click **Preview the colors** under the t
 **Claude Usage: Preview colors**. Both bars run through a whole window with fake usage in one minute, then show your
 real usage again; click the status bar to end the preview sooner.
 
-- Status bar (right): `5h ████│█░░░░ 62% ⏱40%`. Hover for details, click to refresh. The bar, the usage % and
+- Status bar (right by default): `5h ████│█░░░░ 62% ⏱40%`. Hover for details, click to refresh. The bar, the usage % and
   the elapsed time % can each be hidden in the settings (`statusBar.showBar`, `statusBar.showUsage`, `statusBar.showTime`).
   Run **Claude Usage: Choose bar style** to try the bar styles live in the status bar (`statusBar.barStyle`).
+  Move it to the left side with `statusBar.alignment`, and past other extensions' items with `statusBar.priority`
+  (the higher, the further left). An item you hid from the status bar's right-click menu shows again after a move.
 - View "Claude Usage" in the secondary side bar (right): graphic bars. Drag it anywhere, e.g. under the Claude Code
   chat; VS Code remembers where you put it. Before VS Code 1.106 the view is in the Explorer.
 

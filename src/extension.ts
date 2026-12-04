@@ -455,18 +455,41 @@ function schedule(): void {
   pollTimer = setInterval(() => void fetchUsage(), CHECK_MS);
 }
 
+/**
+ * (Re)creates the status bar items on the configured side. The 5-hour item gets the higher
+ * priority, so it stays left of the weekly one on either side.
+ *
+ * The side and priority are part of the id: VS Code remembers every item id it has seen in the
+ * window and gives a new item with a known id the side and priority of the first one, even after
+ * that one is disposed. A new id is the only way to move an item without reloading the window.
+ * The catch: an item the user hid from the status bar's menu shows again after a move.
+ */
+function createStatusItems(): void {
+  statusItems.forEach((it) => it.dispose());
+  const side = cfg<string>('statusBar.alignment') === 'left' ? 'left' : 'right';
+  const alignment =
+    side === 'left' ? vscode.StatusBarAlignment.Left : vscode.StatusBarAlignment.Right;
+  const priority = cfg<number>('statusBar.priority') ?? 100;
+  statusItems = WINDOWS.map((w, i) => {
+    const it = vscode.window.createStatusBarItem(
+      `claudeUsage.${w.key}.${side}.${priority}`,
+      alignment,
+      priority + 0.2 - i * 0.1,
+    );
+    it.name = `Claude Usage (${w.label === '5h' ? '5-hour session' : 'weekly'})`;
+    it.command = 'claudeUsage.refresh';
+    return it;
+  });
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
   devSim = devSimulation(context);
   sim = devSim;
-  statusItems = [100.2, 100.1].map((prio) => {
-    const it = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, prio);
-    it.command = 'claudeUsage.refresh';
-    context.subscriptions.push(it);
-    return it;
-  });
+  createStatusItems();
 
   context.subscriptions.push(
+    { dispose: () => statusItems.forEach((it) => it.dispose()) },
     vscode.commands.registerCommand('claudeUsage.refresh', () => {
       if (sim?.endsAt) return stopPreview();
       if (sim) sim.start = Date.now(); // restart the development simulation
@@ -506,7 +529,15 @@ export function activate(context: vscode.ExtensionContext): void {
       if (e.affectsConfiguration('claudeUsage.credentialsPath')) {
         openShared();
         void fetchUsage(true);
-      } else if (e.affectsConfiguration('claudeUsage')) render();
+      } else if (e.affectsConfiguration('claudeUsage')) {
+        // An item's side and priority are fixed at creation: move the items by recreating them.
+        if (
+          e.affectsConfiguration('claudeUsage.statusBar.alignment') ||
+          e.affectsConfiguration('claudeUsage.statusBar.priority')
+        )
+          createStatusItems();
+        render();
+      }
     }),
     {
       dispose: () => {

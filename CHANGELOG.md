@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- You can choose which side of the status bar shows the usage, and move it before or after the items of other extensions.
+- Each status bar item now has its own name in the status bar's right-click menu, so you can hide the 5-hour or the weekly one alone.
+
 ## [0.1.0-beta.3] - 2026-12-04
 
 ### Added
