@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Open VS Code windows share the usage: it is fetched once per interval for all of them instead of once per window, and a new window shows it at once.
+
 ## [0.1.0-beta.1] - 2026-12-03
 
 First beta.

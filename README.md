@@ -22,6 +22,7 @@ real usage again; click the status bar to end the preview sooner.
 
 Reads the OAuth token Claude Code stores in `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR`) and calls
 `https://api.anthropic.com/api/oauth/usage`, the endpoint behind Claude Code's `/usage`. It is undocumented and may change.
+The usage is fetched every `pollSeconds` (default 120 s) once for all open VS Code windows, which share the result.
 The extension never refreshes the token itself; Claude Code does that when you use it.
 
 ## Install

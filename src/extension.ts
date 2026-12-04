@@ -16,10 +16,20 @@ import {
   windowState,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData, WindowState } from './usage';
+import { SharedCache, isFresh, tokenKey } from './sharedCache';
+import type { SharedState } from './sharedCache';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const SECRET_KEY = 'claudeUsage.manualToken';
 const TICK_MS = 30_000;
+/** How often each window checks whether the shared usage is due for a new request. */
+const CHECK_MS = 10_000;
+/**
+ * A forced request (refresh click) is skipped if any window made one this recently: the
+ * windows that open together then make a single request.
+ */
+const FORCED_MIN_AGE_MS = 15_000;
+const BACKOFF_MS = 5 * 60_000;
 /** Set by the "Run Extension (simulated usage)" launch config: seconds per simulated window. */
 const SIM_ENV = 'CLAUDE_USAGE_SIMULATE';
 const SIM_TICK_MS = 1000;
@@ -34,7 +44,10 @@ let lastError: string | null = null;
 let lastFetch = 0;
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
-let backoffUntil = 0;
+/** Shared with the other windows; unset only if the extension storage cannot be used. */
+let shared: SharedCache | undefined;
+/** Last state this window wrote or read, used when the shared file is missing. */
+let lastState: SharedState | null = null;
 /**
  * Fake data shown instead of the real usage: a preview (claudeUsage.preview), which ends by
  * itself, or the endless simulation of the development host (CLAUDE_USAGE_SIMULATE).
@@ -116,13 +129,73 @@ function stopPreview(): void {
   else void fetchUsage(true);
 }
 
+function pollMs(): number {
+  return Math.max(30, cfg<number>('pollSeconds') || 120) * 1000;
+}
+
+function readState(): SharedState | null {
+  return shared?.read() ?? lastState;
+}
+
+function adopt(state: SharedState): void {
+  lastState = state;
+  lastData = state.data;
+  lastFetch = state.dataAt;
+  lastError = state.error;
+}
+
+/**
+ * Brings the usage up to date. All windows share the result: the request is made only when
+ * the shared state is older than the poll interval (FORCED_MIN_AGE_MS when forced), and only
+ * by the window that takes the lock. The others get the result when the state file changes.
+ */
 async function fetchUsage(force = false): Promise<void> {
   // The development simulation never calls the endpoint, even during a preview;
   // in normal use a preview lets it run underneath.
   if (devSim) return render();
-  if (!force && Date.now() < backoffUntil) return;
+  let token: string;
   try {
-    const { token } = await getToken();
+    ({ token } = await getToken());
+  } catch (e) {
+    lastError = (e as Error).message;
+    return render();
+  }
+  const key = tokenKey(token);
+  const minAge = force ? FORCED_MIN_AGE_MS : pollMs();
+  let state = readState();
+  if (state && isFresh(state, key, minAge, force)) {
+    adopt(state);
+    return render();
+  }
+  if (shared && !shared.tryLock()) return; // another window is making the request
+  try {
+    // That window may have finished between the read and the lock.
+    state = readState();
+    if (state && isFresh(state, key, minAge, force)) {
+      adopt(state);
+      return render();
+    }
+    const next = await request(token, key, state?.key === key ? state : null);
+    shared?.write(next);
+    adopt(next);
+  } finally {
+    shared?.unlock();
+  }
+  render();
+}
+
+/** Makes the request; `prev` is the state of the same token, whose usage a failure keeps. */
+async function request(token: string, key: string, prev: SharedState | null): Promise<SharedState> {
+  const now = Date.now();
+  const next: SharedState = {
+    key,
+    attemptAt: now,
+    data: prev ? prev.data : lastData,
+    dataAt: prev ? prev.dataAt : lastFetch,
+    error: null,
+    backoffUntil: 0,
+  };
+  try {
     const res = await fetch(USAGE_URL, {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -135,17 +208,30 @@ async function fetchUsage(force = false): Promise<void> {
       throw new Error('Token rejected (401). Send a message in Claude Code to refresh it.');
     if (res.status === 403) throw new Error('Forbidden (403): this login cannot read plan usage.');
     if (res.status === 429) {
-      backoffUntil = Date.now() + 5 * 60_000;
+      next.backoffUntil = now + BACKOFF_MS;
       throw new Error('Rate limited (429), retrying in 5 min.');
     }
     if (!res.ok) throw new Error(`Usage request failed: HTTP ${res.status}`);
-    lastData = (await res.json()) as UsageData;
-    lastError = null;
-    lastFetch = Date.now();
+    next.data = (await res.json()) as UsageData;
+    next.dataAt = Date.now();
   } catch (e) {
     const err = e as Error;
-    lastError = err.name === 'TimeoutError' ? 'Usage request timed out.' : err.message;
+    next.error = err.name === 'TimeoutError' ? 'Usage request timed out.' : err.message;
   }
+  return next;
+}
+
+/** Shows what another window received, if it was for the same login. */
+async function onSharedChange(): Promise<void> {
+  if (devSim) return;
+  const state = shared?.read();
+  if (!state) return;
+  try {
+    if (state.key !== tokenKey((await getToken()).token)) return;
+  } catch {
+    return; // this window has no token: keep showing why
+  }
+  adopt(state);
   render();
 }
 
@@ -313,18 +399,17 @@ function startTicking(): void {
   tickTimer = setInterval(render, sim ? SIM_TICK_MS : TICK_MS);
 }
 
+/** Checks often but cheaply: fetchUsage() makes a request only once the poll interval is up. */
 function schedule(): void {
   clearInterval(pollTimer);
-  pollTimer = setInterval(
-    () => void fetchUsage(),
-    Math.max(30, cfg<number>('pollSeconds') || 120) * 1000,
-  );
+  pollTimer = setInterval(() => void fetchUsage(), CHECK_MS);
 }
 
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
   devSim = devSimulation(context);
   sim = devSim;
+  shared = new SharedCache(context.globalStorageUri.fsPath);
   statusItems = [100.2, 100.1].map((prio) => {
     const it = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, prio);
     it.command = 'claudeUsage.refresh';
@@ -368,7 +453,6 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('claudeUsage.pollSeconds')) schedule();
       // Only the credentials change what the server returns; other settings change the display.
       if (e.affectsConfiguration('claudeUsage.credentialsPath')) void fetchUsage(true);
       else if (e.affectsConfiguration('claudeUsage')) render();
@@ -381,18 +465,25 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   );
 
-  // Refetch soon after Claude Code rewrites its credentials (token refresh / login).
+  // Refetch soon after Claude Code rewrites its credentials (token refresh / login). Not
+  // forced: a new token makes the shared state stale, so only the first window to notice
+  // makes the request.
   try {
     const f = credentialsPath();
-    fs.watchFile(f, { interval: 10_000 }, () => setTimeout(() => void fetchUsage(true), 2000));
+    fs.watchFile(f, { interval: 10_000 }, () => setTimeout(() => void fetchUsage(), 2000));
     context.subscriptions.push({ dispose: () => fs.unwatchFile(f) });
   } catch {
     /* ignore */
   }
+  // Show at once what another window received.
+  const sharedFile = shared.file;
+  fs.watchFile(sharedFile, { interval: 2000 }, () => void onSharedChange());
+  context.subscriptions.push({ dispose: () => fs.unwatchFile(sharedFile) });
 
   startTicking();
   schedule();
-  void fetchUsage(true);
+  // Not forced: a window opened soon after another one reuses its usage.
+  void fetchUsage();
 }
 
 export function deactivate(): void {}
