@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+  <!-- Source of icon.png, the extension icon: magick -background none resources/icon.svg resources/icon.png -->
+  <rect width="128" height="128" rx="24" fill="#2b2d31"/>
+  <!-- 5-hour bar: usage ahead of elapsed time (green) -->
+  <rect x="16" y="34" width="96" height="22" rx="5" fill="#474b54"/>
+  <rect x="16" y="34" width="68" height="22" rx="5" fill="#4ec36b"/>
+  <rect x="24" y="34" width="60" height="22" fill="#4ec36b"/>
+  <rect x="69.5" y="27" width="5" height="36" rx="2.5" fill="#ffffff"/>
+  <!-- Weekly bar: usage behind elapsed time (white) -->
+  <rect x="16" y="72" width="96" height="22" rx="5" fill="#474b54"/>
+  <rect x="16" y="72" width="34" height="22" rx="5" fill="#e6e6e6"/>
+  <rect x="24" y="72" width="26" height="22" fill="#e6e6e6"/>
+  <rect x="61.5" y="65" width="5" height="36" rx="2.5" fill="#ffffff"/>
+</svg>

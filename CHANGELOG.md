@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- An icon for the extension in the Extensions view.
+
 ### Changed
 
 - The Claude Usage view now has its own tab in the side bar on the right instead of sitting in the Explorer. You can drag it under the Claude Code chat, and VS Code remembers where you put it. Before VS Code 1.106 the view stays in the Explorer.
