@@ -10,13 +10,14 @@ import {
   WINDOWS,
   barStyle,
   fmtRemain,
+  fmtWait,
   simulatedUsage,
   statusText,
   textBar,
   windowState,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData, WindowState } from './usage';
-import { SharedCache, isFresh, tokenKey } from './sharedCache';
+import { SharedCache, backoffDelay, isFresh, parseRetryAfter, tokenKey } from './sharedCache';
 import type { SharedState } from './sharedCache';
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
@@ -29,7 +30,6 @@ const CHECK_MS = 10_000;
  * windows that open together then make a single request.
  */
 const FORCED_MIN_AGE_MS = 15_000;
-const BACKOFF_MS = 5 * 60_000;
 /** Set by the "Run Extension (simulated usage)" launch config: seconds per simulated window. */
 const SIM_ENV = 'CLAUDE_USAGE_SIMULATE';
 const SIM_TICK_MS = 1000;
@@ -196,6 +196,8 @@ async function request(token: string, key: string, prev: SharedState | null): Pr
     dataAt: prev ? prev.dataAt : lastFetch,
     error: null,
     backoffUntil: 0,
+    // Other failures neither lengthen nor reset the pause.
+    rateLimitCount: prev?.rateLimitCount ?? 0,
   };
   try {
     const res = await fetch(USAGE_URL, {
@@ -210,12 +212,16 @@ async function request(token: string, key: string, prev: SharedState | null): Pr
       throw new Error('Token rejected (401). Send a message in Claude Code to refresh it.');
     if (res.status === 403) throw new Error('Forbidden (403): this login cannot read plan usage.');
     if (res.status === 429) {
-      next.backoffUntil = now + BACKOFF_MS;
-      throw new Error('Rate limited (429), retrying in 5 min.');
+      next.rateLimitCount++;
+      const retryAfter = parseRetryAfter(res.headers.get('retry-after'), now);
+      next.backoffUntil = now + backoffDelay(next.rateLimitCount, pollMs(), retryAfter);
+      // The wait is added when rendering, as a countdown: see errorText().
+      throw new Error('Rate limited (429).');
     }
     if (!res.ok) throw new Error(`Usage request failed: HTTP ${res.status}`);
     next.data = (await res.json()) as UsageData;
     next.dataAt = Date.now();
+    next.rateLimitCount = 0;
   } catch (e) {
     const err = e as Error;
     next.error = err.name === 'TimeoutError' ? 'Usage request timed out.' : err.message;
@@ -302,13 +308,19 @@ interface ViewMessage {
 }
 
 // ---------- rendering ----------
+/** The error, with the time left before the next request while a 429 pause lasts. */
+function errorText(now = Date.now()): string | null {
+  const wait = lastState && lastState.error === lastError ? lastState.backoffUntil - now : 0;
+  return wait > 0 ? `${lastError} Retrying in ${fmtWait(wait)}.` : lastError;
+}
+
 function render(): void {
   if (sim?.endsAt && Date.now() >= sim.endsAt) return stopPreview();
   const limits = thresholds();
   const parts = statusParts();
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const data = sim ? simulatedUsage(Date.now() - sim.start, sim.periodMs) : lastData;
-  const error = sim ? null : lastError;
+  const error = sim ? null : errorText();
   const states = WINDOWS.map((w) => windowState(w, data, limits));
   const source = sim?.endsAt
     ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`

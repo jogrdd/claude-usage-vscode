@@ -81,6 +81,15 @@ export function fmtRemain(s: number | null): string {
   return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
 }
 
+/**
+ * A wait in ms, rounded up to the minute: "4 min", then as fmtRemain from an hour up. Relative,
+ * so that it reads right whatever the time zone of the extension host (UTC in most containers).
+ */
+export function fmtWait(ms: number): string {
+  const min = Math.max(1, Math.ceil(ms / 60_000));
+  return min < 60 ? `${min} min` : fmtRemain(min * 60);
+}
+
 /** Glyphs of a text bar; the time marker takes a different glyph over the usage fill. */
 export interface BarStyle {
   fill: string;

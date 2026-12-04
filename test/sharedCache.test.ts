@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LOCK_STALE_MS, SharedCache, isFresh, tokenKey } from '../src/sharedCache.ts';
+import {
+  BACKOFF_MAX_MS,
+  LOCK_STALE_MS,
+  SharedCache,
+  backoffDelay,
+  isFresh,
+  parseRetryAfter,
+  tokenKey,
+} from '../src/sharedCache.ts';
 import type { SharedState } from '../src/sharedCache.ts';
 
 const NOW = Date.parse('2026-01-01T12:00:00Z');
@@ -14,6 +22,7 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   dataAt: NOW,
   error: null,
   backoffUntil: 0,
+  rateLimitCount: 0,
   ...over,
 });
 
@@ -50,6 +59,43 @@ describe('isFresh', () => {
   });
 });
 
+describe('backoffDelay', () => {
+  const MIN = 60_000;
+
+  it('starts at the poll interval and grows 1.5 times per 429 in a row', () => {
+    assert.equal(backoffDelay(1, 2 * MIN), 2 * MIN);
+    assert.equal(backoffDelay(2, 2 * MIN), 3 * MIN);
+    assert.equal(backoffDelay(3, 2 * MIN), 4.5 * MIN);
+    assert.equal(backoffDelay(4, 2 * MIN), 6.75 * MIN);
+  });
+
+  it('stops at one hour', () => {
+    assert.equal(backoffDelay(9, 2 * MIN), 51.2578125 * MIN);
+    assert.equal(backoffDelay(10, 2 * MIN), BACKOFF_MAX_MS);
+    assert.equal(backoffDelay(100, 2 * MIN), BACKOFF_MAX_MS);
+  });
+
+  it('waits longer when the server asks for it, even beyond the ceiling', () => {
+    assert.equal(backoffDelay(1, 2 * MIN, 10 * MIN), 10 * MIN);
+    assert.equal(backoffDelay(3, 2 * MIN, 1000), 4.5 * MIN);
+    assert.equal(backoffDelay(20, 2 * MIN, 90 * MIN), 90 * MIN);
+  });
+});
+
+describe('parseRetryAfter', () => {
+  it('reads seconds and HTTP dates', () => {
+    assert.equal(parseRetryAfter('120', NOW), 120_000);
+    assert.equal(parseRetryAfter(new Date(NOW + 30_000).toUTCString(), NOW), 30_000);
+  });
+
+  it('ignores a missing, zero, past or unreadable value', () => {
+    assert.equal(parseRetryAfter(null, NOW), 0);
+    assert.equal(parseRetryAfter('0', NOW), 0);
+    assert.equal(parseRetryAfter(new Date(NOW - 30_000).toUTCString(), NOW), 0);
+    assert.equal(parseRetryAfter('soon', NOW), 0);
+  });
+});
+
 describe('SharedCache', () => {
   let dir: string;
   beforeEach(() => {
@@ -67,6 +113,14 @@ describe('SharedCache', () => {
     const sub = join(dir, 'a', 'b');
     new SharedCache(sub).write(state());
     assert.deepEqual(new SharedCache(sub).read(), state());
+  });
+
+  it('reads a file written before rateLimitCount existed', () => {
+    const cache = new SharedCache(dir);
+    const old: Partial<SharedState> = state();
+    delete old.rateLimitCount;
+    writeFileSync(cache.file, JSON.stringify(old));
+    assert.deepEqual(cache.read(), state());
   });
 
   it('reads null for a missing, corrupt or foreign file', () => {

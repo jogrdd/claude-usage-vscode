@@ -19,6 +19,29 @@ export interface SharedState {
   error: string | null;
   /** After a 429, no window makes a scheduled request before this time. */
   backoffUntil: number;
+  /** 429s in a row: each one lengthens the pause. 0 once a request succeeds. */
+  rateLimitCount: number;
+}
+
+/** Growth of the pause after each 429 in a row, and its ceiling. */
+export const BACKOFF_FACTOR = 1.5;
+export const BACKOFF_MAX_MS = 60 * 60_000;
+
+/**
+ * Pause after the `count`-th 429 in a row: the poll interval, then 1.5 times longer after each
+ * further 429, up to an hour. A longer Retry-After from the server wins.
+ */
+export function backoffDelay(count: number, baseMs: number, retryAfterMs = 0): number {
+  const grown = baseMs * BACKOFF_FACTOR ** Math.max(0, count - 1);
+  return Math.max(Math.min(grown, BACKOFF_MAX_MS), retryAfterMs);
+}
+
+/** A Retry-After header, in seconds or as an HTTP date, in ms from `now`; 0 if absent or past. */
+export function parseRetryAfter(header: string | null, now = Date.now()): number {
+  if (!header) return 0;
+  const seconds = Number(header);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - now;
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
 /** A lock older than this was left by a window that closed during its request. */
@@ -78,7 +101,8 @@ export class SharedCache {
   read(): SharedState | null {
     try {
       const v: unknown = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      return isState(v) ? v : null;
+      // Files written before rateLimitCount existed lack it.
+      return isState(v) ? { ...v, rateLimitCount: v.rateLimitCount || 0 } : null;
     } catch {
       return null;
     }

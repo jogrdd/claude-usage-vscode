@@ -9,6 +9,7 @@ import {
   WINDOWS,
   barStyle,
   fmtRemain,
+  fmtWait,
   levelFor,
   simulatedUsage,
   statusText,
@@ -127,6 +128,18 @@ describe('fmtRemain', () => {
   });
   it('shows a dash when unknown', () => {
     assert.equal(fmtRemain(null), '—');
+  });
+});
+
+describe('fmtWait', () => {
+  it('rounds up to the minute, with at least one', () => {
+    assert.equal(fmtWait(1000), '1 min');
+    assert.equal(fmtWait(4.5 * 60_000), '5 min');
+    assert.equal(fmtWait(3 * 60_000), '3 min');
+  });
+  it('switches to hours from an hour up', () => {
+    assert.equal(fmtWait(59.5 * 60_000), '1h00');
+    assert.equal(fmtWait(90 * 60_000), '1h30');
   });
 });
 
