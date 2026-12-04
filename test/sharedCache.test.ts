@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -10,6 +10,7 @@ import {
   backoffDelay,
   isFresh,
   parseRetryAfter,
+  toFile,
   tokenKey,
 } from '../src/sharedCache.ts';
 import type { SharedState } from '../src/sharedCache.ts';
@@ -115,7 +116,32 @@ describe('SharedCache', () => {
     assert.deepEqual(new SharedCache(sub).read(), state());
   });
 
-  it('reads a file written before rateLimitCount existed', () => {
+  it('writes times as ISO 8601 in UTC, and null when unset', () => {
+    const cache = new SharedCache(dir);
+    cache.write(state({ backoffUntil: NOW + 90_000, dataAt: 0 }));
+    const raw = JSON.parse(readFileSync(cache.file, 'utf8')) as ReturnType<typeof toFile>;
+    assert.equal(raw.attemptAt, '2026-01-01T12:00:00.000Z');
+    assert.equal(raw.backoffUntil, '2026-01-01T12:01:30.000Z');
+    assert.equal(raw.dataAt, null);
+    assert.deepEqual(cache.read(), state({ backoffUntil: NOW + 90_000, dataAt: 0 }));
+  });
+
+  it('reads the same instant from an ISO time with an offset', () => {
+    const cache = new SharedCache(dir);
+    writeFileSync(
+      cache.file,
+      JSON.stringify({ ...toFile(state()), attemptAt: '2026-01-01T13:00:00.000+01:00' }),
+    );
+    assert.equal(cache.read()?.attemptAt, NOW);
+  });
+
+  it('reads null for an unreadable time', () => {
+    const cache = new SharedCache(dir);
+    writeFileSync(cache.file, JSON.stringify({ ...toFile(state()), backoffUntil: 'soon' }));
+    assert.equal(cache.read(), null);
+  });
+
+  it('reads a file of an earlier version: epoch ms times, no rateLimitCount', () => {
     const cache = new SharedCache(dir);
     const old: Partial<SharedState> = state();
     delete old.rateLimitCount;

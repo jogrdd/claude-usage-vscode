@@ -67,16 +67,51 @@ export function isFresh(
   return now - state.attemptAt < minAgeMs || (!force && now < state.backoffUntil);
 }
 
-function isState(v: unknown): v is SharedState {
-  const s = v as SharedState;
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    typeof s.key === 'string' &&
-    typeof s.attemptAt === 'number' &&
-    typeof s.dataAt === 'number' &&
-    typeof s.backoffUntil === 'number'
-  );
+/**
+ * The state as written to disk: times are ISO 8601 strings in UTC (null when unset), readable
+ * and free of any time zone or daylight saving offset. In memory they are epoch milliseconds.
+ */
+type StateFile = Omit<SharedState, 'attemptAt' | 'dataAt' | 'backoffUntil'> & {
+  attemptAt: string;
+  dataAt: string | null;
+  backoffUntil: string | null;
+};
+
+const toIso = (ms: number): string | null => (ms ? new Date(ms).toISOString() : null);
+
+/** An ISO time, or epoch ms as files written before ISO times held; NaN if neither. */
+function fromIso(v: unknown): number {
+  if (v == null) return 0;
+  if (typeof v === 'number') return v;
+  return typeof v === 'string' ? Date.parse(v) : NaN;
+}
+
+export function toFile(state: SharedState): StateFile {
+  return {
+    ...state,
+    attemptAt: new Date(state.attemptAt).toISOString(),
+    dataAt: toIso(state.dataAt),
+    backoffUntil: toIso(state.backoffUntil),
+  };
+}
+
+export function fromFile(v: unknown): SharedState | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const f = v as Partial<Record<keyof SharedState, unknown>>;
+  const times = [fromIso(f.attemptAt), fromIso(f.dataAt), fromIso(f.backoffUntil)];
+  if (typeof f.key !== 'string' || !f.attemptAt || times.some((t) => !Number.isFinite(t)))
+    return null;
+  const [attemptAt, dataAt, backoffUntil] = times;
+  return {
+    key: f.key,
+    attemptAt,
+    data: (f.data ?? null) as UsageData | null,
+    dataAt,
+    error: typeof f.error === 'string' ? f.error : null,
+    backoffUntil,
+    // Files written before rateLimitCount existed lack it.
+    rateLimitCount: typeof f.rateLimitCount === 'number' ? f.rateLimitCount : 0,
+  };
 }
 
 /**
@@ -100,9 +135,7 @@ export class SharedCache {
 
   read(): SharedState | null {
     try {
-      const v: unknown = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      // Files written before rateLimitCount existed lack it.
-      return isState(v) ? { ...v, rateLimitCount: v.rateLimitCount || 0 } : null;
+      return fromFile(JSON.parse(fs.readFileSync(this.file, 'utf8')));
     } catch {
       return null;
     }
@@ -113,7 +146,7 @@ export class SharedCache {
     // Random, not the pid: windows in different containers can have the same pid.
     const tmp = `${this.file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     try {
-      fs.writeFileSync(tmp, JSON.stringify(state));
+      fs.writeFileSync(tmp, JSON.stringify(toFile(state), null, 2));
       fs.renameSync(tmp, this.file);
     } catch {
       try {
