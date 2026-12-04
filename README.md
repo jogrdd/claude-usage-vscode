@@ -1,5 +1,7 @@
 # Claude Usage Bars
 
+> **Unofficial.** This extension is not made, endorsed or supported by Anthropic. Claude is a trademark of Anthropic.
+
 Two bars, 5-hour session and weekly limit, each showing **usage %** (fill) vs **elapsed time %** of the window (marker).
 
 - White: usage at or below elapsed time.
@@ -32,7 +34,10 @@ The extension never refreshes the token itself; Claude Code does that when you u
 
 ## Install
 
-Download the `.vsix` from the [latest release](https://github.com/jogrdd/claude-usage-vscode/releases/latest), then in VS Code run **Extensions: Install from VSIX…**, or:
+Search for **Claude Usage Bars** in the Extensions view, or install it from the
+[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=jogrdd.claude-usage-bars).
+
+You can also download the `.vsix` from the [latest release](https://github.com/jogrdd/claude-usage-vscode/releases/latest), then in VS Code run **Extensions: Install from VSIX…**, or:
 
 ```sh
 code --install-extension claude-usage-bars-<version>.vsix

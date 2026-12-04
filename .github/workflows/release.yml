@@ -1,4 +1,5 @@
-# Push a tag vX.Y.Z matching package.json's version to publish a GitHub Release with the .vsix.
+# Push a tag vX.Y.Z matching package.json's version to publish the extension to the Visual Studio Marketplace
+# and a GitHub Release with the .vsix.
 name: Release
 
 on:
@@ -7,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  # OIDC token exchanged for a Marketplace credential (Trusted Publishing, no stored secret).
+  id-token: write
 
 jobs:
   release:
@@ -28,10 +31,10 @@ jobs:
       - run: npm run check
       - name: Package VSIX
         run: npx vsce package --no-dependencies
+      # --skip-duplicate lets a rerun get past this step when only the GitHub Release failed.
+      - name: Publish to Visual Studio Marketplace
+        run: npx vsce publish --oidc --skip-duplicate --packagePath *.vsix
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          prerelease=""
-          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" *.vsix --title "$GITHUB_REF_NAME" --generate-notes --verify-tag $prerelease
+        run: gh release create "$GITHUB_REF_NAME" *.vsix --title "$GITHUB_REF_NAME" --generate-notes --verify-tag

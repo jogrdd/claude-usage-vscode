@@ -30,12 +30,12 @@ To try a packaged build in your own VS Code: `code --install-extension claude-us
 ## CI
 
 - **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): on every push to `main` and every pull request, runs the checks and uploads the `.vsix` as a workflow artifact (kept 30 days).
-- **Release** ([`.github/workflows/release.yml`](.github/workflows/release.yml)): on a `vX.Y.Z` tag, checks that the tag matches `package.json`, packages the `.vsix` and attaches it to a new GitHub Release. Tags with a suffix (`v1.2.0-beta.1`) become pre-releases.
+- **Release** ([`.github/workflows/release.yml`](.github/workflows/release.yml)): on a `vX.Y.Z` tag, checks that the tag matches `package.json`, packages the `.vsix`, publishes it to the Visual Studio Marketplace and attaches it to a new GitHub Release. It signs in to the Marketplace through [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (OIDC, no stored token): the `jogrdd` publisher has a policy for this repository and `release.yml`. Renaming the workflow file breaks publishing until the policy is updated.
 
 ## Release
 
 1. Move the `Unreleased` entries in [`CHANGELOG.md`](CHANGELOG.md) under the new version.
-2. `npm version <patch|minor|major>`: bumps `package.json`, commits and creates the `vX.Y.Z` tag.
+2. `npm version <patch|minor|major>`: bumps `package.json`, commits and creates the `vX.Y.Z` tag. The Marketplace only accepts `major.minor.patch`: no suffix such as `-beta.1`.
 3. `git push --follow-tags`. The Release workflow does the rest.
 
 ## AI-assisted development
