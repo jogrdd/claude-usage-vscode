@@ -19,10 +19,11 @@ import {
   textBar,
   windowState,
 } from './usage';
-import type { Level, StatusParts, Thresholds, UsageData, WindowState } from './usage';
+import type { Level, StatusParts, Thresholds, UsageData } from './usage';
 import { SharedCache, backoffDelay, isFresh } from './sharedCache';
 import type { SharedState } from './sharedCache';
 import { USAGE_ARGS, parseUsageOutput, resultMessage } from './cliUsage';
+import type { ViewMessage } from './view';
 
 /** The Claude Code extension for VS Code, which ships the `claude` binary. */
 const CLAUDE_CODE_EXTENSION = 'anthropic.claude-code';
@@ -370,20 +371,6 @@ const LEVEL_COLOR: Record<Level, string | undefined> = {
   bad: 'charts.red',
 };
 
-/** Message posted to the webview on every render. */
-interface ViewMessage {
-  states: (WindowState | null)[];
-  error: string | null;
-  /** Where the data comes from, e.g. "fetched 2 min ago". */
-  source: string;
-  /**
-   * When the real usage was fetched (epoch ms), null in a simulation or before any fetch. The
-   * view shows it as a local time: it runs in the VS Code UI, which knows the user's time zone,
-   * unlike the extension host (UTC in most containers).
-   */
-  fetchedAt: number | null;
-}
-
 // ---------- rendering ----------
 const SHOW_ERROR_COMMAND = 'claudeUsage.showLastError';
 const SHOW_ERROR_LINK = `[Show details](command:${SHOW_ERROR_COMMAND})`;
@@ -483,9 +470,13 @@ function render(): void {
     void view.webview.postMessage({ states, error, source, fetchedAt } satisfies ViewMessage);
 }
 
-function viewHtml(): string {
+/** The view's page: its styles, and the script that draws each message (src/webview.ts). */
+function viewPage(webview: vscode.Webview): string {
+  const script = webview
+    .asWebviewUri(vscode.Uri.joinPath(ctx.extensionUri, 'dist', 'webview.js'))
+    .toString();
   return /* html */ `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${webview.cspSource};">
 <style>
   body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 6px 4px; }
   .row { margin-bottom: 14px; }
@@ -504,35 +495,7 @@ function viewHtml(): string {
   .foot { opacity: .6; font-size: .85em; }
 </style></head><body>
 <div id="root">Loading…</div>
-<script>
-  const vscode = acquireVsCodeApi();
-  document.addEventListener('click', (e) => {
-    if (e.target.id !== 'details') return;
-    e.preventDefault();
-    vscode.postMessage({ command: 'showLastError' });
-  });
-  const fmt = (s) => s == null ? '—' : s >= 86400 ? (s/86400).toFixed(1)+' days'
-    : Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m';
-  window.addEventListener('message', ({ data }) => {
-    const { states, error, fetchedAt } = data;
-    const source = fetchedAt ? 'fetched ' + new Date(fetchedAt).toLocaleTimeString() : data.source;
-    let h = error ? '<div class="err">⚠ ' + error.replace(/</g,'&lt;')
-      + ' <a href="#" id="details">Show details</a></div>' : '';
-    for (const st of states) {
-      if (!st) continue;
-      const name = st.label === '5h' ? '5-hour session' : 'Weekly';
-      const t = st.time == null ? '—' : Math.round(st.time) + '%';
-      const pace = st.time == null ? '' : ((st.used - st.time >= 0 ? '+' : '') + Math.round(st.used - st.time) + ' pts');
-      h += '<div class="row"><div class="head"><span class="title">' + name + '</span>'
-        + '<span class="nums">' + Math.round(st.used) + '% used · ' + t + ' time</span></div>'
-        + '<div class="track"><div class="fill ' + st.level + '" style="width:' + st.used + '%"></div>'
-        + (st.time == null ? '' : '<div class="mark" style="left:' + st.time + '%"></div>') + '</div>'
-        + '<div class="sub"><span>resets in ' + fmt(st.remain) + '</span><span>' + pace + '</span></div></div>';
-    }
-    h += '<div class="foot">Bar = usage · line = elapsed time · ' + source + '</div>';
-    document.getElementById('root').innerHTML = h;
-  });
-</script></body></html>`;
+<script src="${script}"></script></body></html>`;
 }
 
 // ---------- lifecycle ----------
@@ -612,8 +575,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider('claudeUsage.view', {
       resolveWebviewView(v) {
         view = v;
-        v.webview.options = { enableScripts: true };
-        v.webview.html = viewHtml();
+        v.webview.options = {
+          enableScripts: true,
+          localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'dist')],
+        };
+        v.webview.html = viewPage(v.webview);
         v.webview.onDidReceiveMessage((m: { command?: string }) => {
           if (m?.command === 'showLastError') void showLastError();
         });

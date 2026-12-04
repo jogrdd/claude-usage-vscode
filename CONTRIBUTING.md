@@ -12,18 +12,18 @@ Press **F5** (_Run Extension_). It starts the watch build (esbuild + `tsc --watc
 
 To check the colors and the reset without waiting hours, choose **Run Extension (simulated usage)** in the Run and Debug view, then F5. The extension makes no request and shows fake data with accelerated time: the 5-hour window runs from reset to reset in 30 s and the weekly one in 60 s, going through white, green, yellow and red. After its first reset, the 5-hour window stays unstarted (0%, no reset time) for 10 s, to check **Hide Unstarted Session**. Once the weekly window has reset, reading the usage fails for as long as a 5-hour window lasts: the error shows with its countdown to the retry and its **Show details** link, which opens an example of the error report. Then a new cycle starts. A beaker icon in the status bar marks this mode; click the status bar to restart both windows from reset, which also ends a failure. Change the duration with `CLAUDE_USAGE_SIMULATE` in [`.vscode/launch.json`](.vscode/launch.json). The simulated curve is `SIM_CURVE` in [`src/usage.ts`](src/usage.ts). The variable has no effect in an installed extension. Users get the same simulation for one cycle, without the failure, through **Claude Usage: Preview colors**.
 
-| Script              | What it does                                                    |
-| ------------------- | --------------------------------------------------------------- |
-| `npm run build`     | Bundle `src/extension.ts` into `dist/extension.js` (sourcemaps) |
-| `npm run watch`     | Same, rebuilding on change                                      |
-| `npm run typecheck` | Type-check `src/` and `test/` with `tsc` (no output)            |
-| `npm run lint`      | ESLint                                                          |
-| `npm run format`    | Prettier, rewriting files                                       |
-| `npm test`          | Unit tests (`node --test`, Node's native TypeScript support)    |
-| `npm run check`     | Everything CI checks: typecheck, lint, format, tests            |
-| `npm run package`   | Build in production mode and write the `.vsix`                  |
+| Script              | What it does                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `npm run build`     | Bundle `src/extension.ts` and the view's script `src/webview.ts` into `dist/` (sourcemaps) |
+| `npm run watch`     | Same, rebuilding on change                                                                 |
+| `npm run typecheck` | Type-check `src/` and `test/` with `tsc` (no output)                                       |
+| `npm run lint`      | ESLint                                                                                     |
+| `npm run format`    | Prettier, rewriting files                                                                  |
+| `npm test`          | Unit tests (`node --test`, Node's native TypeScript support)                               |
+| `npm run check`     | Everything CI checks: typecheck, lint, format, tests                                       |
+| `npm run package`   | Build in production mode and write the `.vsix`                                             |
 
-Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts) so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
+Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), and the content of the Claude Usage view in [`src/view.ts`](src/view.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
 
 To try a packaged build in your own VS Code: `code --install-extension claude-usage-hpee5o-<version>.vsix`.
 
