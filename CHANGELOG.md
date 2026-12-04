@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-beta.2] - 2026-12-04
+
 ### Changed
 
 - Open VS Code windows share the usage: it is fetched once per interval for all of them instead of once per window, and a new window shows it at once. Dev containers that mount the same Claude config folder share it too.
