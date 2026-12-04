@@ -248,20 +248,6 @@ function simulatedWindow(w: WindowDef, phase: number, now: number): UsageWindowD
   };
 }
 
-/**
- * Fake usage response where every window runs through SIM_CURVE in `periodMs` of real time,
- * then resets. The weekly window runs at half speed, so both start from reset at elapsedMs 0
- * and then differ.
- */
-export function simulatedUsage(elapsedMs: number, periodMs: number, now = Date.now()): UsageData {
-  const data: UsageData = {};
-  WINDOWS.forEach((w, i) => {
-    const runMs = periodMs * (i + 1);
-    data[w.key] = simulatedWindow(w, (elapsedMs % runMs) / runMs, now);
-  });
-  return data;
-}
-
 /** What the simulation shows at one moment; `retryInMs` is set while reading the usage fails. */
 export interface SimulationStep {
   data: UsageData;
@@ -269,14 +255,15 @@ export interface SimulationStep {
 }
 
 /**
- * One moment of a simulation that loops: every window runs through SIM_CURVE (see
- * simulatedUsage), then reading the usage fails for `failMs` and the automatic retry starts the
+ * One moment of a simulation that loops: every window runs through SIM_CURVE in `periodMs` of
+ * real time, the weekly one at half speed, both from reset at elapsedMs 0. Once the weekly
+ * window has reset, reading the usage fails for `failMs` and the automatic retry starts the
  * next loop. The failure keeps showing the last usage, as a real one does. With `failMs` 0 it
  * never fails.
  *
  * A window that resets within the loop (the 5-hour one) then stays unstarted, at 0% with no
  * reset time, for `unstartedMs` before it runs through SIM_CURVE again; it may stay so until
- * the loop ends. With `unstartedMs` 0 every window follows simulatedUsage.
+ * the loop ends. With `unstartedMs` 0 it starts again at once.
  */
 export function simulationStep(
   elapsedMs: number,
