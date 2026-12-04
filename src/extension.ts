@@ -1,4 +1,4 @@
-// Claude Usage Bars — usage % vs elapsed-time % for the 5h and weekly windows.
+// Claude Usage — usage % vs elapsed-time % for the 5h and weekly windows.
 import * as vscode from 'vscode';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -13,6 +13,7 @@ import {
   fmtAgo,
   fmtRemain,
   fmtWait,
+  shownStates,
   simulationStep,
   statusText,
   textBar,
@@ -38,6 +39,8 @@ const FORCED_MIN_AGE_MS = 15_000;
 /** Set by the "Run Extension (simulated usage)" launch config: seconds per simulated window. */
 const SIM_ENV = 'CLAUDE_USAGE_SIMULATE';
 const SIM_TICK_MS = 1000;
+/** How long the development simulation shows an unstarted 5-hour session, whatever the period. */
+const SIM_UNSTARTED_MS = 10_000;
 /** Seconds per 5-hour window in the preview; the weekly window takes twice as long. */
 const PREVIEW_PERIOD_MS = 30_000;
 
@@ -67,6 +70,11 @@ interface Simulation {
    * show the error. 0 in a preview, which never fails.
    */
   failMs: number;
+  /**
+   * Development simulation only: after its reset within a cycle, the 5-hour window stays
+   * unstarted for this long, to show a session that has not started. 0 in a preview.
+   */
+  unstartedMs: number;
   /** Preview only: when it ends and the real usage comes back. */
   endsAt?: number;
 }
@@ -168,7 +176,7 @@ function usageFrom(run: ClaudeRun): UsageData {
 function errorReport(bin: string, error: string, at: number, run?: ClaudeRun): string {
   const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
   const lines = [
-    'Claude Usage Bars could not read the usage from Claude Code.',
+    'Claude Usage could not read the usage from Claude Code.',
     '',
     `Time:    ${new Date(at).toISOString()}`,
     `Command: ${[bin, ...USAGE_ARGS].map(quote).join(' ')}`,
@@ -190,7 +198,12 @@ function devSimulation(context: vscode.ExtensionContext): Simulation | undefined
   const v = process.env[SIM_ENV];
   if (!v || context.extensionMode === vscode.ExtensionMode.Production) return undefined;
   const seconds = Number(v) > 0 ? Number(v) : 30;
-  return { start: Date.now(), periodMs: seconds * 1000, failMs: seconds * 1000 };
+  return {
+    start: Date.now(),
+    periodMs: seconds * 1000,
+    failMs: seconds * 1000,
+    unstartedMs: SIM_UNSTARTED_MS,
+  };
 }
 
 /** Runs every window through one simulated cycle, then shows the real usage again. */
@@ -201,6 +214,7 @@ function startPreview(): void {
     start,
     periodMs: PREVIEW_PERIOD_MS,
     failMs: 0,
+    unstartedMs: 0,
     endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length,
   };
   startTicking();
@@ -413,14 +427,18 @@ function render(): void {
   const parts = statusParts();
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
-  const step = sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, now);
+  const step =
+    sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, sim.unstartedMs, now);
   const data = step ? step.data : lastData;
   const error = !step
     ? errorText(now)
     : step.retryInMs == null
       ? null
       : `${SIM_ERROR} Retrying in ${fmtWait(step.retryInMs)}.`;
-  const states = WINDOWS.map((w) => windowState(w, data, limits));
+  const { states, placeholder } = shownStates(
+    WINDOWS.map((w) => windowState(w, data, limits)),
+    cfg<boolean>('hideUnstartedSession') ?? false,
+  );
   const source = sim?.endsAt
     ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`
     : sim
@@ -431,9 +449,10 @@ function render(): void {
   states.forEach((st, i) => {
     const item = statusItems[i];
     if (!st) {
-      item.text = i === 0 ? (error ? '$(warning) Claude usage' : '$(sync~spin) Claude usage') : '';
-      item.color = undefined;
-      if (i === 0) {
+      // While the 5-hour session has no data, its item shows the loading or warning placeholder.
+      if (i === 0 && placeholder) {
+        item.text = error ? '$(warning) Claude usage' : '$(sync~spin) Claude usage';
+        item.color = undefined;
         item.tooltip = error ? tooltip(`⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}`) : 'Loading…';
         item.show();
       } else item.hide();

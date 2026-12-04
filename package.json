@@ -1,7 +1,7 @@
 {
   "name": "claude-usage-hpee5o",
-  "displayName": "Claude Usage Bars (Unofficial)",
-  "description": "Unofficial, not affiliated with Anthropic. Shows Claude plan usage (5h session and weekly) against elapsed time in each window.",
+  "displayName": "Claude Usage (Unofficial)",
+  "description": "Shows Claude plan usage (5h session and weekly) against elapsed time in each window.",
   "version": "0.3.2",
   "publisher": "jogrdd",
   "icon": "resources/icon.png",
@@ -73,7 +73,7 @@
       ]
     },
     "configuration": {
-      "title": "Claude Usage Bars",
+      "title": "Claude Usage",
       "properties": {
         "claudeUsage.thresholdBase": {
           "order": 1,
@@ -175,15 +175,21 @@
           "default": 0,
           "markdownDescription": "Position of the usage among the other items on the same side of the status bar (see `#claudeUsage.statusBar.alignment#`): the higher the number, the further left. Raise or lower it to move the usage past the items of other extensions."
         },
-        "claudeUsage.pollSeconds": {
+        "claudeUsage.hideUnstartedSession": {
           "order": 10,
+          "type": "boolean",
+          "default": false,
+          "description": "Hide the 5-hour session in the status bar and in the Claude Usage view while it has not started (0% used, no reset time). The weekly limit always shows."
+        },
+        "claudeUsage.pollSeconds": {
+          "order": 11,
           "type": "number",
           "default": 120,
           "minimum": 30,
           "description": "How often the usage is asked from Claude Code (seconds), once for all open VS Code windows that use the same Claude login. Elapsed time is updated locally every 30 s."
         },
         "claudeUsage.claudePath": {
-          "order": 11,
+          "order": 12,
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
