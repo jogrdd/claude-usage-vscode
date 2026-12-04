@@ -1,4 +1,4 @@
-// Claude Usage Bars — usage % vs elapsed-time % for the 5h and weekly windows.
+// Claude Usage — usage % vs elapsed-time % for the 5h and weekly windows.
 import * as vscode from 'vscode';
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -176,7 +176,7 @@ function usageFrom(run: ClaudeRun): UsageData {
 function errorReport(bin: string, error: string, at: number, run?: ClaudeRun): string {
   const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
   const lines = [
-    'Claude Usage Bars could not read the usage from Claude Code.',
+    'Claude Usage could not read the usage from Claude Code.',
     '',
     `Time:    ${new Date(at).toISOString()}`,
     `Command: ${[bin, ...USAGE_ARGS].map(quote).join(' ')}`,

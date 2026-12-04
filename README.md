@@ -1,4 +1,4 @@
-# Claude Usage Bars
+# Claude Usage
 
 > **Unofficial.** This extension is not made, endorsed or supported by Anthropic. Claude is a trademark of Anthropic.
 
@@ -53,7 +53,7 @@ installed in it. macOS and Windows should work but have not been tried: please
 
 ## Install
 
-Search for **Claude Usage Bars** in the Extensions view, or install it from the
+Search for **Claude Usage jogrdd** in the Extensions view, or install it from the
 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=jogrdd.claude-usage-hpee5o).
 
 You can also download the `.vsix` from the [latest release](https://github.com/jogrdd/claude-usage-vscode/releases/latest), then in VS Code run **Extensions: Install from VSIX…**, or:
