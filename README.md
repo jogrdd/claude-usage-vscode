@@ -42,6 +42,12 @@ servers, and without adding a session to your history.
 The report is meant to be read by people, not programs: a new Claude Code version may word it differently. The extension
 then shows an error until it is updated.
 
+## Compatibility
+
+Tested on Linux only, including in dev containers. There the extension runs in the container and uses the Claude Code
+installed in it. macOS and Windows should work but have not been tried: please
+[open an issue](https://github.com/jogrdd/claude-usage-vscode/issues) if something goes wrong.
+
 ## Install
 
 Search for **Claude Usage Bars** in the Extensions view, or install it from the
