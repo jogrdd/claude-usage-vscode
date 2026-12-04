@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The extension's identifier is now `jogrdd.claude-usage-hpee5o`. If you installed an earlier `.vsix`, uninstall it first: VS Code sees the new one as a different extension.
+
 ## [0.3.1] - 2026-12-04
 
 ### Added

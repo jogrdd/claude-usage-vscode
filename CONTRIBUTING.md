@@ -25,7 +25,7 @@ To check the colors and the reset without waiting hours, choose **Run Extension 
 
 Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts) so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
 
-To try a packaged build in your own VS Code: `code --install-extension claude-usage-bars-<version>.vsix`.
+To try a packaged build in your own VS Code: `code --install-extension claude-usage-hpee5o-<version>.vsix`.
 
 ## CI
 
