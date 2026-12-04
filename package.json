@@ -181,15 +181,29 @@
           "default": false,
           "description": "Hide the 5-hour session in the status bar and in the Claude Usage view while it has not started (0% used, no reset time). The weekly limit always shows."
         },
-        "claudeUsage.pollSeconds": {
+        "claudeUsage.view.design": {
           "order": 11,
+          "type": "string",
+          "enum": [
+            "detailed",
+            "compact"
+          ],
+          "enumDescriptions": [
+            "Each window on three lines: usage and elapsed time, the bar, then the time until reset and the pace. A footer gives the data source.",
+            "Each window on one line: the bar, usage and time until reset, at most half the height. Hover over a line for the details."
+          ],
+          "default": "detailed",
+          "description": "Design of the Claude Usage view."
+        },
+        "claudeUsage.pollSeconds": {
+          "order": 12,
           "type": "number",
           "default": 120,
           "minimum": 30,
           "description": "How often the usage is asked from Claude Code (seconds), once for all open VS Code windows that use the same Claude login. Elapsed time is updated locally every 30 s."
         },
         "claudeUsage.claudePath": {
-          "order": 12,
+          "order": 13,
           "type": "string",
           "default": "",
           "scope": "machine-overridable",

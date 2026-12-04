@@ -23,6 +23,7 @@ import type { Level, StatusParts, Thresholds, UsageData } from './usage';
 import { SharedCache, backoffDelay, isFresh } from './sharedCache';
 import type { SharedState } from './sharedCache';
 import { USAGE_ARGS, parseUsageOutput, resultMessage } from './cliUsage';
+import { viewDesign } from './view';
 import type { ViewMessage } from './view';
 
 /** The Claude Code extension for VS Code, which ships the `claude` binary. */
@@ -467,7 +468,13 @@ function render(): void {
 
   const fetchedAt = sim || !lastFetch ? null : lastFetch;
   if (view)
-    void view.webview.postMessage({ states, error, source, fetchedAt } satisfies ViewMessage);
+    void view.webview.postMessage({
+      design: viewDesign(cfg('view.design')),
+      states,
+      error,
+      source,
+      fetchedAt,
+    } satisfies ViewMessage);
 }
 
 /** The view's page: its styles, and the script that draws each message (src/webview.ts). */
@@ -493,6 +500,16 @@ function viewPage(webview: vscode.Webview): string {
   .sub { display: flex; justify-content: space-between; opacity: .75; margin-top: 3px; font-size: .92em; }
   .err { color: var(--vscode-errorForeground); margin-bottom: 10px; }
   .foot { opacity: .6; font-size: .85em; }
+  .compact { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; row-gap: 6px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .line { display: contents; }
+  .ecell { grid-column: 1; padding-right: 8px; color: var(--vscode-errorForeground); }
+  .ecell a { color: inherit; text-decoration: underline; }
+  .label { grid-column: 2; font-weight: 600; }
+  .bar { grid-column: 3; margin: 0 8px; container-type: inline-size; }
+  .pct { grid-column: 4; text-align: right; }
+  .reset { grid-column: 5; padding-left: 8px; text-align: right; opacity: .75; }
+  /* Every bar shares the grid column: under 50 px, all of them hide and the texts keep their columns. */
+  @container (max-width: 49.98px) { .track { display: none; } }
 </style></head><body>
 <div id="root">Loading…</div>
 <script src="${script}"></script></body></html>`;

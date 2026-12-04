@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - A setting to hide the 5-hour session while none is running (`hideUnstartedSession`). The weekly limit always shows.
+- A compact design for the Claude Usage view (`view.design`): one line per window, at most half the height, with the details on hover.
 
 ## [0.3.2] - 2026-12-04
 

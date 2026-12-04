@@ -2,8 +2,16 @@
 // (bundled by src/webview.ts) and in plain Node tests.
 import type { WindowState } from './usage';
 
+/** How the view lays out the windows: three tiers each, or one line each. */
+export type ViewDesign = 'detailed' | 'compact';
+
+/** The design a `claudeUsage.view.design` value selects: anything but "compact" is detailed. */
+export const viewDesign = (value: unknown): ViewDesign =>
+  value === 'compact' ? 'compact' : 'detailed';
+
 /** Message posted to the webview on every render. */
 export interface ViewMessage {
+  design: ViewDesign;
   states: (WindowState | null)[];
   error: string | null;
   /** Where the data comes from, e.g. "fetched 2 min ago". */
@@ -32,9 +40,16 @@ export function fmtReset(s: number | null): string {
  * time zone, which only the webview knows.
  */
 export function viewHtml(msg: ViewMessage, localTime: (ms: number) => string): string {
+  // Before any data, both designs show the same placeholder.
+  if (!msg.error && !msg.states.some(Boolean)) return 'Loading…';
   const source = msg.fetchedAt ? `fetched ${localTime(msg.fetchedAt)}` : msg.source;
-  return detailedHtml(msg, source);
+  return msg.design === 'compact' ? compactHtml(msg, source) : detailedHtml(msg, source);
 }
+
+const LEGEND = 'Bar = usage · line = elapsed time';
+
+/** The window's full name, as the detailed design titles it. */
+const windowName = (st: WindowState): string => (st.label === '5h' ? '5-hour session' : 'Weekly');
 
 /** A track with the usage fill and, when the elapsed time is known, its line. */
 function bar(st: WindowState): string {
@@ -52,17 +67,48 @@ function detailedHtml({ states, error }: ViewMessage, source: string): string {
     : '';
   for (const st of states) {
     if (!st) continue;
-    const name = st.label === '5h' ? '5-hour session' : 'Weekly';
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
     const pace =
       st.time == null
         ? ''
         : `${st.used - st.time >= 0 ? '+' : ''}${Math.round(st.used - st.time)} pts`;
     h +=
-      `<div class="row"><div class="head"><span class="title">${name}</span>` +
+      `<div class="row"><div class="head"><span class="title">${windowName(st)}</span>` +
       `<span class="nums">${Math.round(st.used)}% used · ${t} time</span></div>` +
       bar(st) +
       `<div class="sub"><span>resets in ${fmtReset(st.remain)}</span><span>${pace}</span></div></div>`;
   }
-  return h + `<div class="foot">Bar = usage · line = elapsed time · ${esc(source)}</div>`;
+  return h + `<div class="foot">${LEGEND} · ${esc(source)}</div>`;
+}
+
+/**
+ * One line per window (label, bar, usage, reset) in a grid that aligns them in columns; the
+ * details go in each line's tooltip. An error takes a column on the left, so it adds no height.
+ */
+function compactHtml({ states, error }: ViewMessage, source: string): string {
+  const shown = states.filter((st) => st != null);
+  let h = '';
+  if (error) {
+    const title = esc(error);
+    const details = '<a href="#" id="details">Details</a>';
+    // Without any window line, the error still takes the two lines of a full view.
+    const cells = shown.length === 1 ? [`⚠ ${details}`] : ['⚠ Not read', details];
+    cells.forEach((cell, i) => {
+      h += `<span class="ecell" style="grid-row:${i + 1}" title="${title}">${cell}</span>`;
+    });
+  }
+  for (const st of shown) {
+    const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
+    const title = esc(
+      `${windowName(st)}\nUsage: ${Math.round(st.used)}%\nElapsed time: ${t}\n` +
+        `Resets in ${fmtReset(st.remain)}\n${LEGEND} · ${source}`,
+    );
+    h +=
+      `<div class="line" title="${title}">` +
+      `<span class="label">${st.label === '5h' ? '5h' : 'Week'}</span>` +
+      `<div class="bar">${bar(st)}</div>` +
+      `<span class="pct">${Math.round(st.used)}%</span>` +
+      `<span class="reset">${fmtReset(st.remain)}</span></div>`;
+  }
+  return `<div class="compact">${h}</div>`;
 }
