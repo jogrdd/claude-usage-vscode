@@ -25,12 +25,22 @@ real usage again; click the status bar to end the preview sooner.
 - View "Claude Usage" in the secondary side bar (right): graphic bars. Drag it anywhere, e.g. under the Claude Code
   chat; VS Code remembers where you put it. Before VS Code 1.106 the view is in the Explorer.
 
-Reads the OAuth token Claude Code stores in `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR`) and calls
-`https://api.anthropic.com/api/oauth/usage`, the endpoint behind Claude Code's `/usage`. It is undocumented and may change.
-The usage is fetched every `pollSeconds` (default 120 s) once for all open VS Code windows that read the same
-credentials, which share the result through `claude-usage-bars/` next to the credentials file. Dev containers that
-mount the same Claude config volume share it too.
-The extension never refreshes the token itself; Claude Code does that when you use it.
+## How it gets the usage
+
+The extension asks Claude Code itself: it runs `claude -p /usage`, the same report as `/usage` in Claude Code, and reads
+the two lines about the session and the week. It never reads your Claude login and never calls Anthropic's servers
+itself. `/usage` sends nothing to the model and costs no usage; the extension runs it without your hooks or MCP
+servers, and without adding a session to your history.
+
+- **Requirements**: Claude Code signed in with a Claude plan (Pro, Max…). An API key login has no plan limits to show.
+- **Which `claude`**: the one that comes with the Claude Code extension, else `claude` on the PATH. Set
+  `claudePath` to use another one.
+- **How often**: every `pollSeconds` (default 120 s), once for all open VS Code windows that use the same Claude login.
+  They share the result through `claude-usage-bars/` in Claude Code's config folder (`~/.claude`, or
+  `$CLAUDE_CONFIG_DIR`). Dev containers that mount the same Claude config volume share it too.
+
+The report is meant to be read by people, not programs: a new Claude Code version may word it differently. The extension
+then shows an error until it is updated.
 
 ## Install
 

@@ -41,14 +41,6 @@
         "title": "Claude Usage: Refresh now"
       },
       {
-        "command": "claudeUsage.setToken",
-        "title": "Claude Usage: Set OAuth token manually"
-      },
-      {
-        "command": "claudeUsage.clearToken",
-        "title": "Claude Usage: Clear manual token"
-      },
-      {
         "command": "claudeUsage.preview",
         "title": "Claude Usage: Preview colors"
       },
@@ -184,13 +176,14 @@
           "type": "number",
           "default": 120,
           "minimum": 30,
-          "description": "How often usage is fetched from the server (seconds), once for all open VS Code windows that use the same Claude credentials. Elapsed time is updated locally every 30 s."
+          "description": "How often the usage is asked from Claude Code (seconds), once for all open VS Code windows that use the same Claude login. Elapsed time is updated locally every 30 s."
         },
-        "claudeUsage.credentialsPath": {
+        "claudeUsage.claudePath": {
           "order": 11,
           "type": "string",
           "default": "",
-          "description": "Path to Claude Code's .credentials.json. Empty = $CLAUDE_CONFIG_DIR/.credentials.json or ~/.claude/.credentials.json."
+          "scope": "machine-overridable",
+          "description": "Path to the Claude Code binary (claude) that reports the usage. Empty = the one that comes with the Claude Code extension, else claude on the PATH."
         }
       }
     }

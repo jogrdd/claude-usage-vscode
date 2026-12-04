@@ -1,5 +1,5 @@
-// State shared by the VS Code windows that read the same Claude credentials, so that they make
-// one request per interval between them instead of one each.
+// State shared by the VS Code windows that use the same Claude config folder, so that they ask
+// Claude Code for the usage once per interval between them instead of once each.
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -7,8 +7,6 @@ import type { UsageData } from './usage';
 
 /** The outcome of the last request, as every window shows it. */
 export interface SharedState {
-  /** Hash of the token the request was made with: a window logged in elsewhere ignores the state. */
-  key: string;
   /** When the last request was made, whether it succeeded or not. */
   attemptAt: number;
   /** Last usage received, kept when a later request fails. */
@@ -29,41 +27,26 @@ export const BACKOFF_MAX_MS = 60 * 60_000;
 
 /**
  * Pause after the `count`-th 429 in a row: the poll interval, then 1.5 times longer after each
- * further 429, up to an hour. A longer Retry-After from the server wins.
+ * further 429, up to an hour.
  */
-export function backoffDelay(count: number, baseMs: number, retryAfterMs = 0): number {
-  const grown = baseMs * BACKOFF_FACTOR ** Math.max(0, count - 1);
-  return Math.max(Math.min(grown, BACKOFF_MAX_MS), retryAfterMs);
-}
-
-/** A Retry-After header, in seconds or as an HTTP date, in ms from `now`; 0 if absent or past. */
-export function parseRetryAfter(header: string | null, now = Date.now()): number {
-  if (!header) return 0;
-  const seconds = Number(header);
-  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - now;
-  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+export function backoffDelay(count: number, baseMs: number): number {
+  return Math.min(baseMs * BACKOFF_FACTOR ** Math.max(0, count - 1), BACKOFF_MAX_MS);
 }
 
 /** A lock older than this was left by a window that closed during its request. */
 export const LOCK_STALE_MS = 30_000;
 
-/** Short, non-reversible identifier of a token. */
-export function tokenKey(token: string): string {
-  return crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
-}
-
 /**
- * Whether `state` spares this window a request: it belongs to the same token and is younger
- * than `minAgeMs`, or, unless the request is forced, a 429 asked every window to wait.
+ * Whether `state` spares this window a request: it is younger than `minAgeMs`, or, unless the
+ * request is forced, a 429 asked every window to wait.
  */
 export function isFresh(
   state: SharedState | null,
-  key: string,
   minAgeMs: number,
   force: boolean,
   now = Date.now(),
 ): boolean {
-  if (!state || state.key !== key) return false;
+  if (!state) return false;
   return now - state.attemptAt < minAgeMs || (!force && now < state.backoffUntil);
 }
 
@@ -99,11 +82,10 @@ export function fromFile(v: unknown): SharedState | null {
   if (typeof v !== 'object' || v === null) return null;
   const f = v as Partial<Record<keyof SharedState, unknown>>;
   const times = [fromIso(f.attemptAt), fromIso(f.dataAt), fromIso(f.backoffUntil)];
-  if (typeof f.key !== 'string' || !f.attemptAt || times.some((t) => !Number.isFinite(t)))
-    return null;
+  // Files written before 0.1.1 also hold a `key`, which is ignored.
+  if (!f.attemptAt || times.some((t) => !Number.isFinite(t))) return null;
   const [attemptAt, dataAt, backoffUntil] = times;
   return {
-    key: f.key,
     attemptAt,
     data: (f.data ?? null) as UsageData | null,
     dataAt,

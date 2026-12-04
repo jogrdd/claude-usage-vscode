@@ -11,13 +11,13 @@ export const WINDOWS: readonly WindowDef[] = [
   { key: 'seven_day', label: '7d', seconds: 7 * 86400 },
 ];
 
-/** One window as returned by the usage endpoint. */
+/** One window of the usage, as Claude Code's /usage reports it (see cliUsage.ts). */
 export interface UsageWindowData {
   utilization?: number | null;
   resets_at?: string | null;
 }
 
-/** Response body of the usage endpoint (only the fields we read). */
+/** Usage of each window, keyed by WindowDef.key. */
 export type UsageData = Partial<Record<string, UsageWindowData | null>>;
 
 /** under: usage at or below elapsed time; ok/warn/bad: above it, by how far. */

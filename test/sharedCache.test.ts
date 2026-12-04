@@ -9,15 +9,12 @@ import {
   SharedCache,
   backoffDelay,
   isFresh,
-  parseRetryAfter,
   toFile,
-  tokenKey,
 } from '../src/sharedCache.ts';
 import type { SharedState } from '../src/sharedCache.ts';
 
 const NOW = Date.parse('2026-01-01T12:00:00Z');
 const state = (over: Partial<SharedState> = {}): SharedState => ({
-  key: 'k',
   attemptAt: NOW,
   data: { five_hour: { utilization: 42, resets_at: null } },
   dataAt: NOW,
@@ -27,36 +24,26 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   ...over,
 });
 
-describe('tokenKey', () => {
-  it('is stable, short and differs between tokens', () => {
-    assert.equal(tokenKey('a'), tokenKey('a'));
-    assert.notEqual(tokenKey('a'), tokenKey('b'));
-    assert.equal(tokenKey('secret-token').length, 16);
-    assert.ok(!tokenKey('secret-token').includes('secret'));
-  });
-});
-
 describe('isFresh', () => {
-  it('is false without a state or for another token', () => {
-    assert.equal(isFresh(null, 'k', 60_000, false, NOW), false);
-    assert.equal(isFresh(state({ key: 'other' }), 'k', 60_000, false, NOW), false);
+  it('is false without a state', () => {
+    assert.equal(isFresh(null, 60_000, false, NOW), false);
   });
 
   it('compares the last attempt with the minimum age', () => {
-    assert.equal(isFresh(state(), 'k', 60_000, false, NOW + 59_999), true);
-    assert.equal(isFresh(state(), 'k', 60_000, false, NOW + 60_000), false);
+    assert.equal(isFresh(state(), 60_000, false, NOW + 59_999), true);
+    assert.equal(isFresh(state(), 60_000, false, NOW + 60_000), false);
   });
 
   it('counts a failed attempt too', () => {
     const failed = state({ error: 'HTTP 500', dataAt: NOW - 3_600_000 });
-    assert.equal(isFresh(failed, 'k', 60_000, false, NOW + 1000), true);
+    assert.equal(isFresh(failed, 60_000, false, NOW + 1000), true);
   });
 
   it('holds scheduled requests during a backoff, but not forced ones', () => {
     const limited = state({ backoffUntil: NOW + 300_000 });
-    assert.equal(isFresh(limited, 'k', 60_000, false, NOW + 120_000), true);
-    assert.equal(isFresh(limited, 'k', 15_000, true, NOW + 120_000), false);
-    assert.equal(isFresh(limited, 'k', 60_000, false, NOW + 300_000), false);
+    assert.equal(isFresh(limited, 60_000, false, NOW + 120_000), true);
+    assert.equal(isFresh(limited, 15_000, true, NOW + 120_000), false);
+    assert.equal(isFresh(limited, 60_000, false, NOW + 300_000), false);
   });
 });
 
@@ -74,26 +61,6 @@ describe('backoffDelay', () => {
     assert.equal(backoffDelay(9, 2 * MIN), 51.2578125 * MIN);
     assert.equal(backoffDelay(10, 2 * MIN), BACKOFF_MAX_MS);
     assert.equal(backoffDelay(100, 2 * MIN), BACKOFF_MAX_MS);
-  });
-
-  it('waits longer when the server asks for it, even beyond the ceiling', () => {
-    assert.equal(backoffDelay(1, 2 * MIN, 10 * MIN), 10 * MIN);
-    assert.equal(backoffDelay(3, 2 * MIN, 1000), 4.5 * MIN);
-    assert.equal(backoffDelay(20, 2 * MIN, 90 * MIN), 90 * MIN);
-  });
-});
-
-describe('parseRetryAfter', () => {
-  it('reads seconds and HTTP dates', () => {
-    assert.equal(parseRetryAfter('120', NOW), 120_000);
-    assert.equal(parseRetryAfter(new Date(NOW + 30_000).toUTCString(), NOW), 30_000);
-  });
-
-  it('ignores a missing, zero, past or unreadable value', () => {
-    assert.equal(parseRetryAfter(null, NOW), 0);
-    assert.equal(parseRetryAfter('0', NOW), 0);
-    assert.equal(parseRetryAfter(new Date(NOW - 30_000).toUTCString(), NOW), 0);
-    assert.equal(parseRetryAfter('soon', NOW), 0);
   });
 });
 
@@ -146,6 +113,12 @@ describe('SharedCache', () => {
     const old: Partial<SharedState> = state();
     delete old.rateLimitCount;
     writeFileSync(cache.file, JSON.stringify(old));
+    assert.deepEqual(cache.read(), state());
+  });
+
+  it('reads a file written with a token key, and drops the key', () => {
+    const cache = new SharedCache(dir);
+    writeFileSync(cache.file, JSON.stringify({ ...toFile(state()), key: '0123456789abcdef' }));
     assert.deepEqual(cache.read(), state());
   });
 

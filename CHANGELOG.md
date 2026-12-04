@@ -10,6 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The extension is available on the Visual Studio Marketplace.
 - You can choose which side of the status bar shows the usage, and move it before or after the items of other extensions.
 - Each status bar item now has its own name in the status bar's right-click menu, so you can hide the 5-hour or the weekly one alone.
+- A setting to choose which Claude Code the usage comes from (`claudePath`).
+
+### Changed
+
+- The extension now gets the usage from Claude Code itself, the same report as its `/usage` command. It no longer reads your Claude login.
+
+### Removed
+
+- The commands to set and clear a token by hand, and the setting for the path of Claude Code's credentials file.
 
 ## [0.1.0-beta.3] - 2026-12-04
 

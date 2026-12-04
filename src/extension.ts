@@ -1,5 +1,6 @@
 // Claude Usage Bars — usage % vs elapsed-time % for the 5h and weekly windows.
 import * as vscode from 'vscode';
+import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -18,11 +19,14 @@ import {
   windowState,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData, WindowState } from './usage';
-import { SharedCache, backoffDelay, isFresh, parseRetryAfter, tokenKey } from './sharedCache';
+import { SharedCache, backoffDelay, isFresh } from './sharedCache';
 import type { SharedState } from './sharedCache';
+import { USAGE_ARGS, UsageError, parseUsageOutput } from './cliUsage';
 
-const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
-const SECRET_KEY = 'claudeUsage.manualToken';
+/** The Claude Code extension for VS Code, which ships the `claude` binary. */
+const CLAUDE_CODE_EXTENSION = 'anthropic.claude-code';
+/** How long `claude -p /usage` may run; it usually takes under a second. */
+const USAGE_TIMEOUT_MS = 30_000;
 const TICK_MS = 30_000;
 /** How often each window checks whether the shared usage is due for a new request. */
 const CHECK_MS = 10_000;
@@ -47,7 +51,7 @@ let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
 /** Shared with the other windows; unset only if the extension storage cannot be used. */
 let shared: SharedCache | undefined;
-/** Stops watching the credentials and shared files of the previous credentials path. */
+/** Stops watching the shared file. */
 let unwatch: (() => void) | undefined;
 /** Last state this window wrote or read, used when the shared file is missing. */
 let lastState: SharedState | null = null;
@@ -71,41 +75,64 @@ let barStyleTrial: string | undefined;
 const cfg = <T>(k: string): T | undefined =>
   vscode.workspace.getConfiguration('claudeUsage').get<T>(k);
 
-function credentialsPath(): string {
-  const p = cfg<string>('credentialsPath');
-  if (p) return p.replace(/^~(?=$|\/)/, os.homedir());
-  const dir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-  return path.join(dir, '.credentials.json');
+/** Claude Code's config folder, where it keeps the login that /usage uses. */
+function claudeConfigDir(): string {
+  return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 }
 
-interface ClaudeAiOauth {
-  accessToken?: string;
-  expiresAt?: number;
+/**
+ * The `claude` binary: the one set in the settings, else the one the Claude Code extension
+ * ships, else whichever `claude` is on the PATH.
+ */
+function claudeBinary(): string {
+  const configured = cfg<string>('claudePath')?.trim();
+  if (configured) return configured.replace(/^~(?=$|[\\/])/, os.homedir());
+  const ext = vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION);
+  if (ext) {
+    const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+    const bin = path.join(ext.extensionPath, 'resources', 'native-binary', exe);
+    if (fs.existsSync(bin)) return bin;
+  }
+  return 'claude';
 }
 
-async function getToken(): Promise<{ token: string; source: string }> {
-  const manual = await ctx.secrets.get(SECRET_KEY);
-  if (manual) return { token: manual, source: 'manual token' };
-  const file = credentialsPath();
-  let raw: string;
-  try {
-    raw = fs.readFileSync(file, 'utf8');
-  } catch {
-    throw new Error(
-      `No credentials at ${file}. Log in to Claude Code (in this ${vscode.env.remoteName ? 'container' : 'machine'}) or set a token manually.`,
+/** Runs `claude -p /usage` and returns its standard output. */
+function runClaudeUsage(): Promise<string> {
+  const bin = claudeBinary();
+  return new Promise((resolve, reject) => {
+    // stdin closed: otherwise claude waits 3 s for piped input.
+    const child = spawn(bin, USAGE_ARGS, {
+      cwd: os.homedir(),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: USAGE_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8').on('data', (s: string) => (out += s));
+    child.stderr.setEncoding('utf8').on('data', (s: string) => (err += s));
+    child.on('error', (e: NodeJS.ErrnoException) =>
+      reject(
+        new UsageError(
+          e.code === 'ENOENT'
+            ? `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`
+            : `Cannot run Claude Code: ${e.message}`,
+        ),
+      ),
     );
-  }
-  let o: ClaudeAiOauth | undefined;
-  try {
-    o = (JSON.parse(raw) as { claudeAiOauth?: ClaudeAiOauth }).claudeAiOauth;
-  } catch {
-    throw new Error(`Cannot parse ${file}.`);
-  }
-  if (!o || !o.accessToken)
-    throw new Error(`No claude.ai login in ${file} (API key login has no plan limits).`);
-  if (o.expiresAt && o.expiresAt < Date.now())
-    throw new Error('OAuth token expired. Send any message in Claude Code to refresh it.');
-  return { token: o.accessToken, source: file };
+    child.on('close', (code, signal) => {
+      if (signal === 'SIGTERM' && !out)
+        return reject(new UsageError('Claude Code /usage timed out.'));
+      // A failure still prints its JSON result when it can: let the parser report it.
+      if (code !== 0 && !out.trim())
+        return reject(
+          new UsageError(
+            `Claude Code exited with code ${code}: ${err.trim().split('\n')[0] || 'no output'}`,
+          ),
+        );
+      resolve(out);
+    });
+  });
 }
 
 /** Simulation settings from the environment, only in the Extension Development Host. */
@@ -153,20 +180,12 @@ function adopt(state: SharedState): void {
  * by the window that takes the lock. The others get the result when the state file changes.
  */
 async function fetchUsage(force = false): Promise<void> {
-  // The development simulation never calls the endpoint, even during a preview;
+  // The development simulation never runs Claude Code, even during a preview;
   // in normal use a preview lets it run underneath.
   if (devSim) return render();
-  let token: string;
-  try {
-    ({ token } = await getToken());
-  } catch (e) {
-    lastError = (e as Error).message;
-    return render();
-  }
-  const key = tokenKey(token);
   const minAge = force ? FORCED_MIN_AGE_MS : pollMs();
   let state = readState();
-  if (state && isFresh(state, key, minAge, force)) {
+  if (isFresh(state, minAge, force) && state) {
     adopt(state);
     return render();
   }
@@ -174,11 +193,11 @@ async function fetchUsage(force = false): Promise<void> {
   try {
     // That window may have finished between the read and the lock.
     state = readState();
-    if (state && isFresh(state, key, minAge, force)) {
+    if (isFresh(state, minAge, force) && state) {
       adopt(state);
       return render();
     }
-    const next = await request(token, key, state?.key === key ? state : null);
+    const next = await request(state);
     shared?.write(next);
     adopt(next);
   } finally {
@@ -187,11 +206,10 @@ async function fetchUsage(force = false): Promise<void> {
   render();
 }
 
-/** Makes the request; `prev` is the state of the same token, whose usage a failure keeps. */
-async function request(token: string, key: string, prev: SharedState | null): Promise<SharedState> {
+/** Asks Claude Code for the usage; a failure keeps the usage of `prev`. */
+async function request(prev: SharedState | null): Promise<SharedState> {
   const now = Date.now();
   const next: SharedState = {
-    key,
     attemptAt: now,
     data: prev ? prev.data : lastData,
     dataAt: prev ? prev.dataAt : lastFetch,
@@ -201,45 +219,25 @@ async function request(token: string, key: string, prev: SharedState | null): Pr
     rateLimitCount: prev?.rateLimitCount ?? 0,
   };
   try {
-    const res = await fetch(USAGE_URL, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'anthropic-beta': 'oauth-2025-04-20',
-        'Content-Type': 'application/json',
-      },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (res.status === 401)
-      throw new Error('Token rejected (401). Send a message in Claude Code to refresh it.');
-    if (res.status === 403) throw new Error('Forbidden (403): this login cannot read plan usage.');
-    if (res.status === 429) {
-      next.rateLimitCount++;
-      const retryAfter = parseRetryAfter(res.headers.get('retry-after'), now);
-      next.backoffUntil = now + backoffDelay(next.rateLimitCount, pollMs(), retryAfter);
-      // The wait is added when rendering, as a countdown: see errorText().
-      throw new Error('Rate limited (429).');
-    }
-    if (!res.ok) throw new Error(`Usage request failed: HTTP ${res.status}`);
-    next.data = (await res.json()) as UsageData;
+    next.data = parseUsageOutput(await runClaudeUsage());
     next.dataAt = Date.now();
     next.rateLimitCount = 0;
   } catch (e) {
-    const err = e as Error;
-    next.error = err.name === 'TimeoutError' ? 'Usage request timed out.' : err.message;
+    next.error = (e as Error).message;
+    if (e instanceof UsageError && e.rateLimited) {
+      next.rateLimitCount++;
+      // The wait is added when rendering, as a countdown: see errorText().
+      next.backoffUntil = now + backoffDelay(next.rateLimitCount, pollMs());
+    }
   }
   return next;
 }
 
-/** Shows what another window received, if it was for the same login. */
-async function onSharedChange(): Promise<void> {
+/** Shows at once what another window received. */
+function onSharedChange(): void {
   if (devSim) return;
   const state = shared?.read();
   if (!state) return;
-  try {
-    if (state.key !== tokenKey((await getToken()).token)) return;
-  } catch {
-    return; // this window has no token: keep showing why
-  }
   adopt(state);
   render();
 }
@@ -424,29 +422,21 @@ function startTicking(): void {
 }
 
 /**
- * Opens the shared state in a folder next to the credentials, so that every window reading
- * the same credentials shares it, including windows of dev containers that mount the same
- * Claude config volume. Without a credentials folder, uses the extension's storage, which
- * only the windows of one machine or container share.
+ * Opens the shared state in Claude Code's config folder, so that every window using the same
+ * Claude login shares it, including windows of dev containers that mount the same Claude config
+ * volume. Without that folder, uses the extension's storage, which only the windows of one
+ * machine or container share.
  */
 function openShared(): void {
   unwatch?.();
-  const creds = credentialsPath();
-  const dir = fs.existsSync(path.dirname(creds))
-    ? path.join(path.dirname(creds), 'claude-usage-bars')
+  const config = claudeConfigDir();
+  const dir = fs.existsSync(config)
+    ? path.join(config, 'claude-usage-bars')
     : ctx.globalStorageUri.fsPath;
   const cache = new SharedCache(dir);
   shared = cache;
-  // Refetch soon after Claude Code rewrites its credentials (token refresh / login). Not
-  // forced: a new token makes the shared state stale, so only the first window to notice
-  // makes the request.
-  fs.watchFile(creds, { interval: 10_000 }, () => setTimeout(() => void fetchUsage(), 2000));
-  // Show at once what another window received.
-  fs.watchFile(cache.file, { interval: 2000 }, () => void onSharedChange());
-  unwatch = () => {
-    fs.unwatchFile(creds);
-    fs.unwatchFile(cache.file);
-  };
+  fs.watchFile(cache.file, { interval: 2000 }, onSharedChange);
+  unwatch = () => fs.unwatchFile(cache.file);
 }
 
 /** Checks often but cheaply: fetchUsage() makes a request only once the poll interval is up. */
@@ -497,21 +487,6 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('claudeUsage.preview', startPreview),
     vscode.commands.registerCommand('claudeUsage.chooseBarStyle', chooseBarStyle),
-    vscode.commands.registerCommand('claudeUsage.setToken', async () => {
-      const t = await vscode.window.showInputBox({
-        prompt: 'Claude OAuth access token (stored in VS Code secret storage)',
-        password: true,
-        ignoreFocusOut: true,
-      });
-      if (t) {
-        await ctx.secrets.store(SECRET_KEY, t.trim());
-        await fetchUsage(true);
-      }
-    }),
-    vscode.commands.registerCommand('claudeUsage.clearToken', async () => {
-      await ctx.secrets.delete(SECRET_KEY);
-      await fetchUsage(true);
-    }),
     vscode.window.registerWebviewViewProvider('claudeUsage.view', {
       resolveWebviewView(v) {
         view = v;
@@ -525,9 +500,8 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      // Only the credentials change what the server returns; other settings change the display.
-      if (e.affectsConfiguration('claudeUsage.credentialsPath')) {
-        openShared();
+      // Only the binary changes what /usage returns; other settings change the display.
+      if (e.affectsConfiguration('claudeUsage.claudePath')) {
         void fetchUsage(true);
       } else if (e.affectsConfiguration('claudeUsage')) {
         // An item's side and priority are fixed at creation: move the items by recreating them.
