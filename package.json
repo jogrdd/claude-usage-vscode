@@ -56,13 +56,22 @@
         "title": "Claude Usage: Choose bar style"
       }
     ],
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "claudeUsage",
+          "title": "Claude Usage",
+          "icon": "resources/usage.svg"
+        }
+      ]
+    },
     "views": {
-      "explorer": [
+      "claudeUsage": [
         {
           "type": "webview",
           "id": "claudeUsage.view",
           "name": "Claude Usage",
-          "icon": "$(graph)"
+          "icon": "resources/usage.svg"
         }
       ]
     },

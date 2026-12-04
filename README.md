@@ -18,7 +18,8 @@ real usage again; click the status bar to end the preview sooner.
 - Status bar (right): `5h ████│█░░░░ 62% ⏱40%`. Hover for details, click to refresh. The bar, the usage % and
   the elapsed time % can each be hidden in the settings (`statusBar.showBar`, `statusBar.showUsage`, `statusBar.showTime`).
   Run **Claude Usage: Choose bar style** to try the bar styles live in the status bar (`statusBar.barStyle`).
-- Explorer view "Claude Usage": graphic bars (drag it anywhere, e.g. next to the Claude chat).
+- View "Claude Usage" in the secondary side bar (right): graphic bars. Drag it anywhere, e.g. under the Claude Code
+  chat; VS Code remembers where you put it. Before VS Code 1.106 the view is in the Explorer.
 
 Reads the OAuth token Claude Code stores in `~/.claude/.credentials.json` (or `$CLAUDE_CONFIG_DIR`) and calls
 `https://api.anthropic.com/api/oauth/usage`, the endpoint behind Claude Code's `/usage`. It is undocumented and may change.
