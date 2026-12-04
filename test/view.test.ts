@@ -54,19 +54,19 @@ describe('esc', () => {
 });
 
 describe('detailed view', () => {
-  it('shows each window on three tiers, then the legend and the local fetch time', () => {
+  it('shows each window on two lines: name, reset and numbers, then the bar; then the footer', () => {
     assert.equal(
       viewHtml(msg(), localTime),
       '<div class="row"><div class="head"><span class="title">5-hour session</span>' +
+        '<span class="when">resets in 2h 13m</span>' +
         '<span class="nums">62% used · 40% time</span></div>' +
         '<div class="track"><div class="fill warn" style="width:62.4%"></div>' +
-        '<div class="mark" style="left:40.2%"></div></div>' +
-        '<div class="sub"><span>resets in 2h 13m</span><span>+22 pts</span></div></div>' +
+        '<div class="mark" style="left:40.2%"></div></div></div>' +
         '<div class="row"><div class="head"><span class="title">Weekly</span>' +
+        '<span class="when">resets in 4.1 days</span>' +
         '<span class="nums">20% used · 55% time</span></div>' +
         '<div class="track"><div class="fill under" style="width:20%"></div>' +
-        '<div class="mark" style="left:55%"></div></div>' +
-        '<div class="sub"><span>resets in 4.1 days</span><span>-35 pts</span></div></div>' +
+        '<div class="mark" style="left:55%"></div></div></div>' +
         '<div class="foot">Bar = usage · line = elapsed time · fetched 14:32:05</div>',
     );
   });
@@ -82,14 +82,14 @@ describe('detailed view', () => {
     assert.ok(!html.includes('5-hour session'));
   });
 
-  it('leaves out the elapsed-time line and the pace when the elapsed time is unknown', () => {
+  it('leaves out the elapsed-time line and shows dashes when the times are unknown', () => {
     const html = viewHtml(
       msg({ states: [{ ...session, time: null, remain: null }, null] }),
       () => '',
     );
     assert.ok(html.includes('<span class="nums">62% used · — time</span>'));
     assert.ok(!html.includes('class="mark"'));
-    assert.ok(html.includes('<span>resets in —</span><span></span>'));
+    assert.ok(html.includes('<span class="when">resets in —</span>'));
   });
 
   it('names the data source given by the extension when nothing was fetched', () => {

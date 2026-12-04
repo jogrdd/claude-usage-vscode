@@ -486,10 +486,12 @@ function viewPage(webview: vscode.Webview): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${webview.cspSource};">
 <style>
   body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 6px 4px; }
-  .row { margin-bottom: 14px; }
-  .head { display: flex; justify-content: space-between; margin-bottom: 4px; }
-  .title { font-weight: 600; }
-  .nums { font-variant-numeric: tabular-nums; }
+  .row { margin-bottom: 12px; }
+  .head { display: flex; align-items: baseline; white-space: nowrap; margin-bottom: 4px; }
+  .title { flex: none; font-weight: 600; }
+  /* Takes the room the name and the numbers leave, centered, cut with an ellipsis down to nothing. */
+  .when { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; padding: 0 8px; opacity: .75; font-size: .92em; }
+  .nums { flex: none; font-variant-numeric: tabular-nums; }
   .track { position: relative; height: 12px; border-radius: 3px; background: var(--vscode-editorWidget-border, rgba(128,128,128,.25)); overflow: visible; }
   .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
   .under { background: var(--vscode-foreground); }
@@ -497,7 +499,6 @@ function viewPage(webview: vscode.Webview): string {
   .warn { background: var(--vscode-charts-yellow); }
   .bad  { background: var(--vscode-charts-red); }
   .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--vscode-foreground); }
-  .sub { display: flex; justify-content: space-between; opacity: .75; margin-top: 3px; font-size: .92em; }
   .err { color: var(--vscode-errorForeground); margin-bottom: 10px; }
   .foot { opacity: .6; font-size: .85em; }
   .compact { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; row-gap: 6px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }

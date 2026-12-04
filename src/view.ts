@@ -2,7 +2,7 @@
 // (bundled by src/webview.ts) and in plain Node tests.
 import type { WindowState } from './usage';
 
-/** How the view lays out the windows: three tiers each, or one line each. */
+/** How the view lays out the windows: two lines each, or one line each. */
 export type ViewDesign = 'detailed' | 'compact';
 
 /** The design a `claudeUsage.view.design` value selects: anything but "compact" is detailed. */
@@ -60,7 +60,11 @@ function bar(st: WindowState): string {
   );
 }
 
-/** Each window on three tiers (title and numbers, bar, reset and pace), then a footer. */
+/**
+ * Each window on two lines (name, reset and numbers, then the bar), then a footer. The reset
+ * text sits between the name and the numbers, which the page's styles never shrink: it is the
+ * one cut when the line lacks room.
+ */
 function detailedHtml({ states, error }: ViewMessage, source: string): string {
   let h = error
     ? `<div class="err">⚠ ${esc(error)} <a href="#" id="details">Show details</a></div>`
@@ -68,15 +72,12 @@ function detailedHtml({ states, error }: ViewMessage, source: string): string {
   for (const st of states) {
     if (!st) continue;
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
-    const pace =
-      st.time == null
-        ? ''
-        : `${st.used - st.time >= 0 ? '+' : ''}${Math.round(st.used - st.time)} pts`;
     h +=
       `<div class="row"><div class="head"><span class="title">${windowName(st)}</span>` +
+      `<span class="when">resets in ${fmtReset(st.remain)}</span>` +
       `<span class="nums">${Math.round(st.used)}% used · ${t} time</span></div>` +
       bar(st) +
-      `<div class="sub"><span>resets in ${fmtReset(st.remain)}</span><span>${pace}</span></div></div>`;
+      '</div>';
   }
   return h + `<div class="foot">${LEGEND} · ${esc(source)}</div>`;
 }

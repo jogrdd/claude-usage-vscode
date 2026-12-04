@@ -189,7 +189,7 @@
             "compact"
           ],
           "enumDescriptions": [
-            "Each window on three lines: usage and elapsed time, the bar, then the time until reset and the pace. A footer gives the data source.",
+            "Each window on two lines: its name, the time until reset, usage and elapsed time, then the bar. A footer gives the data source.",
             "Each window on one line: the bar, usage and time until reset, at most half the height. Hover over a line for the details."
           ],
           "default": "detailed",
