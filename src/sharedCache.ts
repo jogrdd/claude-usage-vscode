@@ -1,5 +1,5 @@
-// State shared by every VS Code window of one machine (or one remote), so that they make one
-// request per interval between them instead of one each.
+// State shared by the VS Code windows that read the same Claude credentials, so that they make
+// one request per interval between them instead of one each.
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -86,7 +86,8 @@ export class SharedCache {
 
   /** Writes through a temporary file, so that no window ever reads half a file. */
   write(state: SharedState): void {
-    const tmp = `${this.file}.${process.pid}.tmp`;
+    // Random, not the pid: windows in different containers can have the same pid.
+    const tmp = `${this.file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     try {
       fs.writeFileSync(tmp, JSON.stringify(state));
       fs.renameSync(tmp, this.file);

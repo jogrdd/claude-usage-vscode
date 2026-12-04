@@ -154,7 +154,7 @@
           "type": "number",
           "default": 120,
           "minimum": 30,
-          "description": "How often usage is fetched from the server (seconds), once for all open VS Code windows. Elapsed time is updated locally every 30 s."
+          "description": "How often usage is fetched from the server (seconds), once for all open VS Code windows that use the same Claude credentials. Elapsed time is updated locally every 30 s."
         },
         "claudeUsage.credentialsPath": {
           "order": 9,

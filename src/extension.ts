@@ -46,6 +46,8 @@ let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
 /** Shared with the other windows; unset only if the extension storage cannot be used. */
 let shared: SharedCache | undefined;
+/** Stops watching the credentials and shared files of the previous credentials path. */
+let unwatch: (() => void) | undefined;
 /** Last state this window wrote or read, used when the shared file is missing. */
 let lastState: SharedState | null = null;
 /**
@@ -399,6 +401,32 @@ function startTicking(): void {
   tickTimer = setInterval(render, sim ? SIM_TICK_MS : TICK_MS);
 }
 
+/**
+ * Opens the shared state in a folder next to the credentials, so that every window reading
+ * the same credentials shares it, including windows of dev containers that mount the same
+ * Claude config volume. Without a credentials folder, uses the extension's storage, which
+ * only the windows of one machine or container share.
+ */
+function openShared(): void {
+  unwatch?.();
+  const creds = credentialsPath();
+  const dir = fs.existsSync(path.dirname(creds))
+    ? path.join(path.dirname(creds), 'claude-usage-bars')
+    : ctx.globalStorageUri.fsPath;
+  const cache = new SharedCache(dir);
+  shared = cache;
+  // Refetch soon after Claude Code rewrites its credentials (token refresh / login). Not
+  // forced: a new token makes the shared state stale, so only the first window to notice
+  // makes the request.
+  fs.watchFile(creds, { interval: 10_000 }, () => setTimeout(() => void fetchUsage(), 2000));
+  // Show at once what another window received.
+  fs.watchFile(cache.file, { interval: 2000 }, () => void onSharedChange());
+  unwatch = () => {
+    fs.unwatchFile(creds);
+    fs.unwatchFile(cache.file);
+  };
+}
+
 /** Checks often but cheaply: fetchUsage() makes a request only once the poll interval is up. */
 function schedule(): void {
   clearInterval(pollTimer);
@@ -409,7 +437,6 @@ export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
   devSim = devSimulation(context);
   sim = devSim;
-  shared = new SharedCache(context.globalStorageUri.fsPath);
   statusItems = [100.2, 100.1].map((prio) => {
     const it = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, prio);
     it.command = 'claudeUsage.refresh';
@@ -454,32 +481,21 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       // Only the credentials change what the server returns; other settings change the display.
-      if (e.affectsConfiguration('claudeUsage.credentialsPath')) void fetchUsage(true);
-      else if (e.affectsConfiguration('claudeUsage')) render();
+      if (e.affectsConfiguration('claudeUsage.credentialsPath')) {
+        openShared();
+        void fetchUsage(true);
+      } else if (e.affectsConfiguration('claudeUsage')) render();
     }),
     {
       dispose: () => {
         clearInterval(pollTimer);
         clearInterval(tickTimer);
+        unwatch?.();
       },
     },
   );
 
-  // Refetch soon after Claude Code rewrites its credentials (token refresh / login). Not
-  // forced: a new token makes the shared state stale, so only the first window to notice
-  // makes the request.
-  try {
-    const f = credentialsPath();
-    fs.watchFile(f, { interval: 10_000 }, () => setTimeout(() => void fetchUsage(), 2000));
-    context.subscriptions.push({ dispose: () => fs.unwatchFile(f) });
-  } catch {
-    /* ignore */
-  }
-  // Show at once what another window received.
-  const sharedFile = shared.file;
-  fs.watchFile(sharedFile, { interval: 2000 }, () => void onSharedChange());
-  context.subscriptions.push({ dispose: () => fs.unwatchFile(sharedFile) });
-
+  openShared();
   startTicking();
   schedule();
   // Not forced: a window opened soon after another one reuses its usage.
