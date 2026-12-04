@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - The extension now gets the usage from Claude Code itself, the same report as its `/usage` command. It no longer reads your Claude login.
+- When the usage cannot be read, whatever the reason, the extension tries again less and less often, up to once an hour. The error comes with a link to the details of what went wrong.
 
 ### Removed
 

@@ -20,21 +20,8 @@ export const USAGE_ARGS: readonly string[] = [
   '{"disableAllHooks":true}',
 ];
 
-/** Why no usage could be read. `rateLimited`: the server refused because of too many requests. */
-export class UsageError extends Error {
-  readonly rateLimited: boolean;
-
-  constructor(message: string, rateLimited = false) {
-    super(message);
-    this.name = 'UsageError';
-    this.rateLimited = rateLimited;
-  }
-}
-
-const RATE_LIMITED = /rate.?limit|too many requests|\b429\b/i;
-
 /** The final JSON message of `--output-format json`, which may follow other lines. */
-interface ResultMessage {
+export interface ResultMessage {
   type?: string;
   subtype?: string;
   is_error?: boolean;
@@ -50,23 +37,33 @@ function firstLine(s: string): string {
   );
 }
 
-/** Parses the whole standard output of `claude` run with USAGE_ARGS. Throws a UsageError. */
-export function parseUsageOutput(stdout: string, now = Date.now()): UsageData {
+/** The result message in the standard output of `claude` run with USAGE_ARGS; null if none. */
+export function resultMessage(stdout: string): ResultMessage | null {
   const json = stdout
     .split('\n')
     .map((l) => l.trim())
     .reverse()
     .find((l) => l.startsWith('{'));
-  let msg: ResultMessage;
   try {
-    msg = JSON.parse(json ?? '') as ResultMessage;
+    const msg: unknown = JSON.parse(json ?? '');
+    return typeof msg === 'object' && msg !== null ? msg : null;
   } catch {
-    throw new UsageError(`Unexpected output from Claude Code: ${firstLine(stdout) || '(empty)'}`);
+    return null;
   }
+}
+
+/**
+ * Parses the whole standard output of `claude` run with USAGE_ARGS. Throws an Error whose
+ * message says why no usage could be read.
+ */
+export function parseUsageOutput(stdout: string, now = Date.now()): UsageData {
+  const msg = resultMessage(stdout);
+  if (!msg)
+    throw new Error(`Unexpected output from Claude Code: ${firstLine(stdout) || '(empty)'}`);
   const text = typeof msg.result === 'string' ? msg.result : '';
   if (msg.is_error || msg.subtype !== 'success') {
     const why = firstLine(text) || msg.subtype || 'unknown error';
-    throw new UsageError(`Claude Code /usage failed: ${why}`, RATE_LIMITED.test(text));
+    throw new Error(`Claude Code /usage failed: ${why}`);
   }
   return parseUsageText(text, now);
 }
@@ -81,7 +78,7 @@ function windowLine(text: string, label: RegExp): { used: number; resets: string
   return m ? { used: Number(m[1]), resets: m[2] ?? null } : null;
 }
 
-/** Parses the text of the /usage report into the shape the display reads. Throws a UsageError. */
+/** Parses the text of the /usage report into the shape the display reads. Throws an Error. */
 export function parseUsageText(text: string, now = Date.now()): UsageData {
   const lines = {
     five_hour: windowLine(text, /Current session/),
@@ -90,7 +87,7 @@ export function parseUsageText(text: string, now = Date.now()): UsageData {
   };
   if (!lines.five_hour && !lines.seven_day) {
     const why = firstLine(text) || '(empty)';
-    throw new UsageError(`No plan usage in Claude Code's /usage: ${why}`, RATE_LIMITED.test(text));
+    throw new Error(`No plan usage in Claude Code's /usage: ${why}`);
   }
   const data: UsageData = {};
   for (const [key, line] of Object.entries(lines)) {

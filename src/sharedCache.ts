@@ -15,19 +15,19 @@ export interface SharedState {
   dataAt: number;
   /** Error of the last request, null if it succeeded. */
   error: string | null;
-  /** After a 429, no window makes a scheduled request before this time. */
+  /** After a failure, no window makes a scheduled request before this time. */
   backoffUntil: number;
-  /** 429s in a row: each one lengthens the pause. 0 once a request succeeds. */
-  rateLimitCount: number;
+  /** Failures in a row: each one lengthens the pause. 0 once a request succeeds. */
+  failureCount: number;
 }
 
-/** Growth of the pause after each 429 in a row, and its ceiling. */
+/** Growth of the pause after each failure in a row, and its ceiling. */
 export const BACKOFF_FACTOR = 1.5;
 export const BACKOFF_MAX_MS = 60 * 60_000;
 
 /**
- * Pause after the `count`-th 429 in a row: the poll interval, then 1.5 times longer after each
- * further 429, up to an hour.
+ * Pause after the `count`-th failure in a row: the poll interval, then 1.5 times longer after
+ * each further failure, up to an hour.
  */
 export function backoffDelay(count: number, baseMs: number): number {
   return Math.min(baseMs * BACKOFF_FACTOR ** Math.max(0, count - 1), BACKOFF_MAX_MS);
@@ -38,7 +38,7 @@ export const LOCK_STALE_MS = 30_000;
 
 /**
  * Whether `state` spares this window a request: it is younger than `minAgeMs`, or, unless the
- * request is forced, a 429 asked every window to wait.
+ * request is forced, failures asked every window to wait.
  */
 export function isFresh(
   state: SharedState | null,
@@ -91,8 +91,8 @@ export function fromFile(v: unknown): SharedState | null {
     dataAt,
     error: typeof f.error === 'string' ? f.error : null,
     backoffUntil,
-    // Files written before rateLimitCount existed lack it.
-    rateLimitCount: typeof f.rateLimitCount === 'number' ? f.rateLimitCount : 0,
+    // Files written before 0.1.1 lack it.
+    failureCount: typeof f.failureCount === 'number' ? f.failureCount : 0,
   };
 }
 
@@ -102,11 +102,14 @@ export function fromFile(v: unknown): SharedState | null {
  */
 export class SharedCache {
   readonly file: string;
+  /** What Claude Code printed the last time the usage could not be read, for the user to see. */
+  readonly errorFile: string;
   private readonly lock: string;
   private held = false;
 
   constructor(dir: string) {
     this.file = path.join(dir, 'usage-cache.json');
+    this.errorFile = path.join(dir, 'last-error.txt');
     this.lock = path.join(dir, 'usage-cache.lock');
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -123,13 +126,21 @@ export class SharedCache {
     }
   }
 
-  /** Writes through a temporary file, so that no window ever reads half a file. */
   write(state: SharedState): void {
+    this.writeAtomic(this.file, JSON.stringify(toFile(state), null, 2));
+  }
+
+  writeError(text: string): void {
+    this.writeAtomic(this.errorFile, text);
+  }
+
+  /** Writes through a temporary file, so that no window ever reads half a file. */
+  private writeAtomic(file: string, content: string): void {
     // Random, not the pid: windows in different containers can have the same pid.
-    const tmp = `${this.file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     try {
-      fs.writeFileSync(tmp, JSON.stringify(toFile(state), null, 2));
-      fs.renameSync(tmp, this.file);
+      fs.writeFileSync(tmp, content);
+      fs.renameSync(tmp, file);
     } catch {
       try {
         fs.unlinkSync(tmp);

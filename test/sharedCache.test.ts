@@ -20,7 +20,7 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   dataAt: NOW,
   error: null,
   backoffUntil: 0,
-  rateLimitCount: 0,
+  failureCount: 0,
   ...over,
 });
 
@@ -50,7 +50,7 @@ describe('isFresh', () => {
 describe('backoffDelay', () => {
   const MIN = 60_000;
 
-  it('starts at the poll interval and grows 1.5 times per 429 in a row', () => {
+  it('starts at the poll interval and grows 1.5 times per failure in a row', () => {
     assert.equal(backoffDelay(1, 2 * MIN), 2 * MIN);
     assert.equal(backoffDelay(2, 2 * MIN), 3 * MIN);
     assert.equal(backoffDelay(3, 2 * MIN), 4.5 * MIN);
@@ -108,10 +108,10 @@ describe('SharedCache', () => {
     assert.equal(cache.read(), null);
   });
 
-  it('reads a file of an earlier version: epoch ms times, no rateLimitCount', () => {
+  it('reads a file of an earlier version: epoch ms times, no failureCount', () => {
     const cache = new SharedCache(dir);
     const old: Partial<SharedState> = state();
-    delete old.rateLimitCount;
+    delete old.failureCount;
     writeFileSync(cache.file, JSON.stringify(old));
     assert.deepEqual(cache.read(), state());
   });
@@ -129,6 +129,14 @@ describe('SharedCache', () => {
     assert.equal(cache.read(), null);
     writeFileSync(cache.file, '{"hello":1}');
     assert.equal(cache.read(), null);
+  });
+
+  it('writes the error file in the same folder, without leaving temporary files', () => {
+    const cache = new SharedCache(dir);
+    cache.writeError('first');
+    cache.writeError('second');
+    assert.equal(readFileSync(cache.errorFile, 'utf8'), 'second');
+    assert.deepEqual(readdirSync(dir), ['last-error.txt']);
   });
 
   it('lets one instance hold the lock at a time', () => {

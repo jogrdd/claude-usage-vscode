@@ -47,6 +47,10 @@
       {
         "command": "claudeUsage.chooseBarStyle",
         "title": "Claude Usage: Choose bar style"
+      },
+      {
+        "command": "claudeUsage.showLastError",
+        "title": "Claude Usage: Show details of the last failure"
       }
     ],
     "viewsContainers": {

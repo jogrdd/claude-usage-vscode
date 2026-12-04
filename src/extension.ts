@@ -21,7 +21,7 @@ import {
 import type { Level, StatusParts, Thresholds, UsageData, WindowState } from './usage';
 import { SharedCache, backoffDelay, isFresh } from './sharedCache';
 import type { SharedState } from './sharedCache';
-import { USAGE_ARGS, UsageError, parseUsageOutput } from './cliUsage';
+import { USAGE_ARGS, parseUsageOutput, resultMessage } from './cliUsage';
 
 /** The Claude Code extension for VS Code, which ships the `claude` binary. */
 const CLAUDE_CODE_EXTENSION = 'anthropic.claude-code';
@@ -96,9 +96,16 @@ function claudeBinary(): string {
   return 'claude';
 }
 
-/** Runs `claude -p /usage` and returns its standard output. */
-function runClaudeUsage(): Promise<string> {
-  const bin = claudeBinary();
+/** What `claude -p /usage` printed, and how it ended. */
+interface ClaudeRun {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs `claude -p /usage`; rejects only if it cannot be started. */
+function runClaudeUsage(bin: string): Promise<ClaudeRun> {
   return new Promise((resolve, reject) => {
     // stdin closed: otherwise claude waits 3 s for piped input.
     const child = spawn(bin, USAGE_ARGS, {
@@ -113,26 +120,48 @@ function runClaudeUsage(): Promise<string> {
     child.stderr.setEncoding('utf8').on('data', (s: string) => (err += s));
     child.on('error', (e: NodeJS.ErrnoException) =>
       reject(
-        new UsageError(
+        new Error(
           e.code === 'ENOENT'
             ? `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`
             : `Cannot run Claude Code: ${e.message}`,
         ),
       ),
     );
-    child.on('close', (code, signal) => {
-      if (signal === 'SIGTERM' && !out)
-        return reject(new UsageError('Claude Code /usage timed out.'));
-      // A failure still prints its JSON result when it can: let the parser report it.
-      if (code !== 0 && !out.trim())
-        return reject(
-          new UsageError(
-            `Claude Code exited with code ${code}: ${err.trim().split('\n')[0] || 'no output'}`,
-          ),
-        );
-      resolve(out);
-    });
+    child.on('close', (code, signal) => resolve({ code, signal, stdout: out, stderr: err }));
   });
+}
+
+/** The usage in what `claude -p /usage` printed. Throws an Error that says why there is none. */
+function usageFrom(run: ClaudeRun): UsageData {
+  // The timeout kills the process with SIGTERM.
+  if (run.signal === 'SIGTERM') throw new Error('Claude Code /usage timed out.');
+  // A failure still prints its JSON result when it can: then the parser reports it.
+  if (run.code !== 0 && !run.stdout.trim()) {
+    const why = run.stderr.trim().split('\n')[0] || 'no output';
+    throw new Error(`Claude Code exited with ${run.signal ?? `code ${run.code}`}: ${why}`);
+  }
+  return parseUsageOutput(run.stdout);
+}
+
+/** The contents of the error file: the error, the command and everything it printed. */
+function errorReport(bin: string, error: string, at: number, run?: ClaudeRun): string {
+  const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
+  const lines = [
+    'Claude Usage Bars could not read the usage from Claude Code.',
+    '',
+    `Time:    ${new Date(at).toISOString()}`,
+    `Command: ${[bin, ...USAGE_ARGS].map(quote).join(' ')}`,
+    `Error:   ${error}`,
+  ];
+  if (run) {
+    lines.push(`Exit:    ${run.signal ? `signal ${run.signal}` : `code ${run.code}`}`);
+    // The report's text, with its line breaks, which the JSON escapes.
+    const result = resultMessage(run.stdout)?.result;
+    if (typeof result === 'string') lines.push('', '--- Report ---', result.trimEnd());
+    lines.push('', '--- Standard output ---', run.stdout.trimEnd() || '(empty)');
+    lines.push('', '--- Standard error ---', run.stderr.trimEnd() || '(empty)');
+  }
+  return lines.join('\n') + '\n';
 }
 
 /** Simulation settings from the environment, only in the Extension Development Host. */
@@ -215,20 +244,23 @@ async function request(prev: SharedState | null): Promise<SharedState> {
     dataAt: prev ? prev.dataAt : lastFetch,
     error: null,
     backoffUntil: 0,
-    // Other failures neither lengthen nor reset the pause.
-    rateLimitCount: prev?.rateLimitCount ?? 0,
+    failureCount: prev?.failureCount ?? 0,
   };
+  const bin = claudeBinary();
+  let run: ClaudeRun | undefined;
   try {
-    next.data = parseUsageOutput(await runClaudeUsage());
+    run = await runClaudeUsage(bin);
+    next.data = usageFrom(run);
     next.dataAt = Date.now();
-    next.rateLimitCount = 0;
+    next.failureCount = 0;
   } catch (e) {
+    // Whatever the cause (Claude Code missing, signed out, rate limited, a report worded
+    // differently…), each failure in a row makes every window wait longer before the next try.
     next.error = (e as Error).message;
-    if (e instanceof UsageError && e.rateLimited) {
-      next.rateLimitCount++;
-      // The wait is added when rendering, as a countdown: see errorText().
-      next.backoffUntil = now + backoffDelay(next.rateLimitCount, pollMs());
-    }
+    next.failureCount++;
+    // The wait is added when rendering, as a countdown: see errorText().
+    next.backoffUntil = now + backoffDelay(next.failureCount, pollMs());
+    shared?.writeError(errorReport(bin, next.error, now, run));
   }
   return next;
 }
@@ -313,7 +345,30 @@ interface ViewMessage {
 }
 
 // ---------- rendering ----------
-/** The error, with the time left before the next request while a 429 pause lasts. */
+const SHOW_ERROR_COMMAND = 'claudeUsage.showLastError';
+const SHOW_ERROR_LINK = `[Show details](command:${SHOW_ERROR_COMMAND})`;
+
+/** Markdown that shows `s` as is, e.g. an error that holds a path with underscores. */
+const mdText = (s: string): string => s.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, '\\$&');
+
+/** A tooltip whose links may run only the command that opens the error file. */
+function tooltip(markdown: string): vscode.MarkdownString {
+  const md = new vscode.MarkdownString(markdown);
+  md.isTrusted = { enabledCommands: [SHOW_ERROR_COMMAND] };
+  return md;
+}
+
+/** Opens what Claude Code printed the last time the usage could not be read. */
+async function showLastError(): Promise<void> {
+  const file = shared?.errorFile;
+  if (!file || !fs.existsSync(file)) {
+    void vscode.window.showInformationMessage('Claude Usage: no failure recorded.');
+    return;
+  }
+  await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true });
+}
+
+/** The error, with the time left before the next request while the pause after failures lasts. */
 function errorText(now = Date.now()): string | null {
   const wait = lastState && lastState.error === lastError ? lastState.backoffUntil - now : 0;
   return wait > 0 ? `${lastError} Retrying in ${fmtWait(wait)}.` : lastError;
@@ -340,7 +395,7 @@ function render(): void {
       item.text = i === 0 ? (error ? '$(warning) Claude usage' : '$(sync~spin) Claude usage') : '';
       item.color = undefined;
       if (i === 0) {
-        item.tooltip = error || 'Loading…';
+        item.tooltip = error ? tooltip(`⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}`) : 'Loading…';
         item.show();
       } else item.hide();
       return;
@@ -353,13 +408,13 @@ function render(): void {
       st.time == null
         ? '—'
         : (st.used - st.time >= 0 ? '+' : '') + (st.used - st.time).toFixed(0) + ' pts';
-    item.tooltip = new vscode.MarkdownString(
+    item.tooltip = tooltip(
       `**Claude ${st.label === '5h' ? '5-hour session' : 'weekly'} limit**\n\n` +
         `- Usage: **${st.used.toFixed(1)}%**\n` +
         `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n` +
         `- Pace: ${pace}\n\n` +
-        `_${source[0].toUpperCase()}${source.slice(1)}${error ? ` · ⚠ ${error}` : ''}` +
-        ` · click to ${click}_`,
+        `_${source[0].toUpperCase()}${source.slice(1)} · click to ${click}_` +
+        (error ? `\n\n⚠ ${mdText(error)} · ${SHOW_ERROR_LINK}` : ''),
     );
     item.show();
   });
@@ -391,12 +446,19 @@ function viewHtml(): string {
 </style></head><body>
 <div id="root">Loading…</div>
 <script>
+  const vscode = acquireVsCodeApi();
+  document.addEventListener('click', (e) => {
+    if (e.target.id !== 'details') return;
+    e.preventDefault();
+    vscode.postMessage({ command: 'showLastError' });
+  });
   const fmt = (s) => s == null ? '—' : s >= 86400 ? Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h'
     : Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m';
   window.addEventListener('message', ({ data }) => {
     const { states, error, fetchedAt } = data;
     const source = fetchedAt ? 'fetched ' + new Date(fetchedAt).toLocaleTimeString() : data.source;
-    let h = error ? '<div class="err">⚠ ' + error.replace(/</g,'&lt;') + '</div>' : '';
+    let h = error ? '<div class="err">⚠ ' + error.replace(/</g,'&lt;')
+      + ' <a href="#" id="details">Show details</a></div>' : '';
     for (const st of states) {
       if (!st) continue;
       const name = st.label === '5h' ? '5-hour session' : 'Weekly';
@@ -487,11 +549,15 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('claudeUsage.preview', startPreview),
     vscode.commands.registerCommand('claudeUsage.chooseBarStyle', chooseBarStyle),
+    vscode.commands.registerCommand(SHOW_ERROR_COMMAND, showLastError),
     vscode.window.registerWebviewViewProvider('claudeUsage.view', {
       resolveWebviewView(v) {
         view = v;
         v.webview.options = { enableScripts: true };
         v.webview.html = viewHtml();
+        v.webview.onDidReceiveMessage((m: { command?: string }) => {
+          if (m?.command === 'showLastError') void showLastError();
+        });
         v.onDidDispose(() => {
           view = undefined;
         });

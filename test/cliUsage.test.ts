@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { UsageError, parseReset, parseUsageOutput, parseUsageText } from '../src/cliUsage.ts';
+import { parseReset, parseUsageOutput, parseUsageText, resultMessage } from '../src/cliUsage.ts';
 
 const NOW = Date.parse('2026-12-04T15:00:00Z');
 const iso = (s: string) => new Date(s).toISOString();
@@ -54,18 +54,10 @@ Current week (all models): 12.5% used · resets someday`;
   it('reports the first line when there is no usage, e.g. an API key login', () => {
     assert.throws(
       () => parseUsageText('\n/usage is only available for subscription plans.\n', NOW),
-      (e: unknown) =>
-        e instanceof UsageError &&
-        e.message ===
-          "No plan usage in Claude Code's /usage: /usage is only available for subscription plans." &&
-        !e.rateLimited,
-    );
-  });
-
-  it('tells a rate limit apart', () => {
-    assert.throws(
-      () => parseUsageText('Failed to load usage: rate limited (429)', NOW),
-      (e: unknown) => e instanceof UsageError && e.rateLimited,
+      {
+        message:
+          "No plan usage in Claude Code's /usage: /usage is only available for subscription plans.",
+      },
     );
   });
 });
@@ -138,7 +130,7 @@ describe('parseUsageOutput', () => {
   it('reports output that is not JSON', () => {
     assert.throws(
       () => parseUsageOutput('\nError: not logged in\n', NOW),
-      /^UsageError: Unexpected output from Claude Code: Error: not logged in$/,
+      /^Error: Unexpected output from Claude Code: Error: not logged in$/,
     );
     assert.throws(() => parseUsageOutput('', NOW), /Unexpected output from Claude Code: \(empty\)/);
   });
@@ -147,11 +139,20 @@ describe('parseUsageOutput', () => {
     assert.throws(
       () =>
         parseUsageOutput(output('Invalid API key · Please run /login', { is_error: true }), NOW),
-      /^UsageError: Claude Code \/usage failed: Invalid API key · Please run \/login$/,
+      /^Error: Claude Code \/usage failed: Invalid API key · Please run \/login$/,
     );
     assert.throws(
       () => parseUsageOutput(output('', { subtype: 'error_during_execution' }), NOW),
       /Claude Code \/usage failed: error_during_execution/,
     );
+  });
+});
+
+describe('resultMessage', () => {
+  it('returns the last JSON line, or null', () => {
+    assert.deepEqual(resultMessage('{"result":"a"}\nWarning\n{"result":"b"}\n'), { result: 'b' });
+    assert.equal(resultMessage('no json here'), null);
+    assert.equal(resultMessage('{"result":'), null);
+    assert.equal(resultMessage('{} trailing'), null);
   });
 });
