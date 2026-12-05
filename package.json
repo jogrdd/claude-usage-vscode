@@ -1,8 +1,8 @@
 {
   "name": "claude-usage-hpee5o",
-  "displayName": "Claude Usage (Unofficial)",
+  "displayName": "Claude Usage",
   "description": "Shows Claude plan usage (5h session and weekly) against elapsed time in each window.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "jogrdd",
   "icon": "resources/icon.png",
   "license": "MIT",
