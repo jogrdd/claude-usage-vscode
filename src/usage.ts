@@ -1,14 +1,18 @@
 // Pure display logic: no `vscode` import, so it can be unit-tested with plain Node.
+import { weightWindow } from './weekDays.ts';
+import type { DaySegment, WeekCalendar } from './weekDays.ts';
 
 export interface WindowDef {
   key: 'five_hour' | 'seven_day';
   label: string;
   seconds: number;
+  /** Its elapsed time is weighted by day of the week, and its bar shows the days. */
+  byDay: boolean;
 }
 
 export const WINDOWS: readonly WindowDef[] = [
-  { key: 'five_hour', label: '5h', seconds: 5 * 3600 },
-  { key: 'seven_day', label: '7d', seconds: 7 * 86400 },
+  { key: 'five_hour', label: '5h', seconds: 5 * 3600, byDay: false },
+  { key: 'seven_day', label: '7d', seconds: 7 * 86400, byDay: true },
 ];
 
 /** One window of the usage, as Claude Code's /usage reports it (see cliUsage.ts). */
@@ -49,18 +53,24 @@ export function levelFor(used: number, time: number | null, t: Thresholds): Leve
 export interface WindowState extends WindowDef {
   /** Usage of the window, 0–100. */
   used: number;
-  /** Elapsed time of the window, 0–100, or null when the reset time is unknown. */
+  /**
+   * Elapsed time of the window, 0–100, or null when the reset time is unknown. Weighted by day of
+   * the week for a window `byDay`.
+   */
   time: number | null;
   /** Seconds until reset, or null when unknown. */
   remain: number | null;
   level: Level;
+  /** The days of a window `byDay` on its bar; null for another window or an unknown reset time. */
+  days: DaySegment[] | null;
 }
 
-/** Build the display model for one window. */
+/** Build the display model for one window; `calendar` weights the days of a window `byDay`. */
 export function windowState(
   w: WindowDef,
   data: UsageData | null,
   thresholds: Thresholds = DEFAULT_THRESHOLDS,
+  calendar: WeekCalendar,
   now = Date.now(),
 ): WindowState | null {
   const d = data?.[w.key];
@@ -68,11 +78,14 @@ export function windowState(
   const used = Math.max(0, Math.min(100, Number(d.utilization)));
   let time: number | null = null;
   let remain: number | null = null;
+  let days: DaySegment[] | null = null;
   if (d.resets_at) {
-    remain = Math.max(0, (Date.parse(d.resets_at) - now) / 1000);
-    time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
+    const reset = Date.parse(d.resets_at);
+    remain = Math.max(0, (reset - now) / 1000);
+    if (w.byDay) ({ time, days } = weightWindow(reset, w.seconds, calendar, now));
+    else time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
   }
-  return { ...w, used, time, remain, level: levelFor(used, time, thresholds) };
+  return { ...w, used, time, remain, level: levelFor(used, time, thresholds), days };
 }
 
 /**
@@ -240,17 +253,34 @@ function interpolate(curve: typeof SIM_CURVE, x: number): number {
   return curve[curve.length - 1][1];
 }
 
-/** A simulated window `phase` (0–1) of the way through SIM_CURVE, its reset time to match. */
-function simulatedWindow(w: WindowDef, phase: number, now: number): UsageWindowData {
+interface SimulatedWindow {
+  data: UsageWindowData;
+  /** The simulated time (epoch ms) at which to evaluate the window. */
+  clock: number;
+}
+
+/**
+ * A simulated window `phase` (0–1) of the way through SIM_CURVE. Its reset is fixed for the
+ * whole run, `w.seconds` after `start`, as a real reset is; the run's clock moves towards it.
+ */
+function simulatedWindow(w: WindowDef, phase: number, start: number): SimulatedWindow {
   return {
-    utilization: interpolate(SIM_CURVE, phase * 100),
-    resets_at: new Date(now + (1 - phase) * w.seconds * 1000).toISOString(),
+    data: {
+      utilization: interpolate(SIM_CURVE, phase * 100),
+      resets_at: new Date(start + w.seconds * 1000).toISOString(),
+    },
+    clock: start + phase * w.seconds * 1000,
   };
 }
 
 /** What the simulation shows at one moment; `retryInMs` is set while reading the usage fails. */
 export interface SimulationStep {
   data: UsageData;
+  /**
+   * The simulated time (epoch ms) at which to evaluate each window, keyed by WindowDef.key: each
+   * window runs at its own speed towards its fixed reset time.
+   */
+  clock: Record<WindowDef['key'], number>;
   retryInMs: number | null;
 }
 
@@ -264,13 +294,16 @@ export interface SimulationStep {
  * A window that resets within the loop (the 5-hour one) then stays unstarted, at 0% with no
  * reset time, for `unstartedMs` before it runs through SIM_CURVE again; it may stay so until
  * the loop ends. With `unstartedMs` 0 it starts again at once.
+ *
+ * Every run of a window starts at `start` (epoch ms), the real time the simulation began, and
+ * resets one window length later.
  */
 export function simulationStep(
   elapsedMs: number,
   periodMs: number,
   failMs: number,
   unstartedMs: number,
-  now = Date.now(),
+  start: number,
 ): SimulationStep {
   // Window i takes (i + 1) periods: a cycle lasts until the slowest one has reset.
   const cycleMs = periodMs * WINDOWS.length;
@@ -278,12 +311,18 @@ export function simulationStep(
   const failing = t >= cycleMs;
   const at = failing ? cycleMs - 1 : t;
   const data: UsageData = {};
+  const clock = {} as SimulationStep['clock'];
   WINDOWS.forEach((w, i) => {
     const runMs = periodMs * (i + 1);
     const sinceReset = at % runMs;
-    if (at < runMs) data[w.key] = simulatedWindow(w, sinceReset / runMs, now);
-    else if (sinceReset < unstartedMs) data[w.key] = { utilization: 0, resets_at: null };
-    else data[w.key] = simulatedWindow(w, (sinceReset - unstartedMs) / runMs, now);
+    const sw =
+      at < runMs
+        ? simulatedWindow(w, sinceReset / runMs, start)
+        : sinceReset < unstartedMs
+          ? { data: { utilization: 0, resets_at: null }, clock: start }
+          : simulatedWindow(w, (sinceReset - unstartedMs) / runMs, start);
+    data[w.key] = sw.data;
+    clock[w.key] = sw.clock;
   });
-  return { data, retryInMs: failing ? cycleMs + failMs - t : null };
+  return { data, clock, retryInMs: failing ? cycleMs + failMs - t : null };
 }

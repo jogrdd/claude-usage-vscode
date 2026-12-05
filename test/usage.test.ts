@@ -19,18 +19,31 @@ import {
   textBar,
   windowState,
 } from '../src/usage.ts';
-import type { BarStyle, Thresholds, UsageData, WindowState } from '../src/usage.ts';
+import { daysTimeZone } from '../src/weekDays.ts';
+import type { WeekCalendar } from '../src/weekDays.ts';
+import type {
+  BarStyle,
+  SimulationStep,
+  Thresholds,
+  UsageData,
+  WindowDef,
+  WindowState,
+} from '../src/usage.ts';
 
 const [FIVE_HOUR, SEVEN_DAY] = WINDOWS;
 const NOW = Date.parse('2026-01-01T12:00:00Z');
 const inSeconds = (s: number) => new Date(NOW + s * 1000).toISOString();
+/** Every day weighs the same: the weekly elapsed time grows evenly. */
+const CAL: WeekCalendar = { weights: [1, 1, 1, 1, 1, 1, 1], timeZone: 'UTC' };
+/** Weight 1, except Saturday and Sunday 0.5, in Paris. */
+const WEEKEND_HALF: WeekCalendar = { weights: [1, 1, 1, 1, 1, 0.5, 0.5], timeZone: 'Europe/Paris' };
 
 describe('windowState', () => {
   it('returns null when the window is missing or has no utilization', () => {
-    assert.equal(windowState(FIVE_HOUR, null, undefined, NOW), null);
-    assert.equal(windowState(FIVE_HOUR, {}, undefined, NOW), null);
+    assert.equal(windowState(FIVE_HOUR, null, undefined, CAL, NOW), null);
+    assert.equal(windowState(FIVE_HOUR, {}, undefined, CAL, NOW), null);
     assert.equal(
-      windowState(FIVE_HOUR, { five_hour: { utilization: null } }, undefined, NOW),
+      windowState(FIVE_HOUR, { five_hour: { utilization: null } }, undefined, CAL, NOW),
       null,
     );
   });
@@ -41,6 +54,7 @@ describe('windowState', () => {
       FIVE_HOUR,
       { five_hour: { utilization: 50, resets_at: inSeconds(3600) } },
       undefined,
+      CAL,
       NOW,
     );
     assert.ok(st);
@@ -54,17 +68,73 @@ describe('windowState', () => {
       SEVEN_DAY,
       { seven_day: { utilization: 60, resets_at: inSeconds(3.5 * 86400) } }, // 50% elapsed
       { yellow: 10, red: 25, base: 'total' },
+      CAL,
       NOW,
     );
     assert.equal(st?.level, 'ok');
   });
 
   it('clamps utilization and treats unknown reset time as under', () => {
-    const st = windowState(FIVE_HOUR, { five_hour: { utilization: 140 } }, undefined, NOW);
+    const st = windowState(FIVE_HOUR, { five_hour: { utilization: 140 } }, undefined, CAL, NOW);
     assert.ok(st);
     assert.equal(st.used, 100);
     assert.equal(st.time, null);
     assert.equal(st.level, 'under');
+  });
+
+  it('weighs the weekly elapsed time by day of the week, and the level follows it', () => {
+    // A week reset on Monday at midnight in Paris, at the end of Saturday: 5.5 of 6 days.
+    const data = { seven_day: { utilization: 95, resets_at: '2026-12-14T00:00+01:00' } };
+    const now = Date.parse('2026-12-13T00:00+01:00');
+    const weighted = windowState(SEVEN_DAY, data, DEFAULT_THRESHOLDS, WEEKEND_HALF, now);
+    assert.equal(Math.round((weighted?.time ?? -1) * 100) / 100, 91.67);
+    assert.equal(weighted?.level, 'warn');
+    const even = windowState(SEVEN_DAY, data, DEFAULT_THRESHOLDS, CAL, now);
+    assert.equal(Math.round((even?.time ?? -1) * 100) / 100, 85.71);
+    assert.equal(even?.level, 'bad');
+  });
+
+  it('gives the weekly window its day segments', () => {
+    const data = { seven_day: { utilization: 10, resets_at: '2026-12-10T00:00+01:00' } };
+    const st = windowState(SEVEN_DAY, data, undefined, WEEKEND_HALF, NOW);
+    assert.deepEqual(
+      st?.days?.map((d) => d.label),
+      ['Th', 'Fr', 'Sa', 'Su', 'Mo', 'Tu', 'We'],
+    );
+  });
+
+  it("computes the weekly window in UTC when the extension host's zone is unknown", () => {
+    const timeZone = daysTimeZone('', undefined, 'Etc/Unknown');
+    // Reset on Monday at midnight UTC: seven whole days, where Paris would split eight.
+    const data = { seven_day: { utilization: 10, resets_at: '2026-01-05T00:00:00Z' } };
+    const st = windowState(SEVEN_DAY, data, undefined, { ...CAL, timeZone }, NOW);
+    assert.equal(st?.time, 50);
+    assert.deepEqual(
+      st?.days?.map((d) => d.label),
+      ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'],
+    );
+  });
+
+  it('gives the weekly window no elapsed time and no days when its reset time is unknown', () => {
+    const st = windowState(
+      SEVEN_DAY,
+      { seven_day: { utilization: 30, resets_at: null } },
+      undefined,
+      WEEKEND_HALF,
+      NOW,
+    );
+    assert.ok(st);
+    assert.equal(st.time, null);
+    assert.equal(st.remain, null);
+    assert.equal(st.days, null);
+  });
+
+  it('leaves the 5-hour window as it is, whatever the day weights', () => {
+    const data = { five_hour: { utilization: 50, resets_at: inSeconds(3600) } };
+    const weighted = windowState(FIVE_HOUR, data, undefined, WEEKEND_HALF, NOW);
+    assert.deepEqual(weighted, windowState(FIVE_HOUR, data, undefined, CAL, NOW));
+    assert.equal(weighted?.time, 80);
+    assert.equal(weighted?.days, null);
   });
 });
 
@@ -123,7 +193,8 @@ describe('levelFor', () => {
 });
 
 describe('isUnstarted', () => {
-  const state = (d: UsageData[string]) => windowState(FIVE_HOUR, { five_hour: d }, undefined, NOW);
+  const state = (d: UsageData[string]) =>
+    windowState(FIVE_HOUR, { five_hour: d }, undefined, CAL, NOW);
 
   it('is true at 0% with no reset time, missing or unreadable', () => {
     for (const d of [{ utilization: 0, resets_at: null }, { utilization: 0 }]) {
@@ -153,6 +224,7 @@ describe('shownStates', () => {
     time: remain == null ? null : 50,
     remain,
     level: 'under',
+    days: null,
   });
   const unstarted = st(FIVE_HOUR, 0, null);
   const week = st(SEVEN_DAY, 30, 86400);
@@ -296,7 +368,7 @@ describe('barStyle', () => {
       prop.enumDescriptions,
       prop.enum.map((id) => {
         const style = barStyle(id);
-        return `${textBar({ used: 62, time: 40 }, style)}   ${textBar({ used: 35, time: 70 }, style)}`;
+        return `${textBar({ used: 62, time: 40 }, style)}`;
       }),
     );
   });
@@ -334,18 +406,21 @@ describe('simulationStep', () => {
   const PERIOD = 60_000;
   const CYCLE = PERIOD * WINDOWS.length;
   const FAIL = 30_000;
+  /** A window of a step, evaluated at its simulated time. */
+  const stateOf = (w: WindowDef, step: SimulationStep) =>
+    windowState(w, step.data, undefined, CAL, step.clock[w.key]);
   /** Usage and elapsed time of both windows, rounded to the percent. */
-  const shown = (data: UsageData) =>
+  const shown = (step: SimulationStep) =>
     [FIVE_HOUR, SEVEN_DAY].map((w) => {
-      const st = windowState(w, data, undefined, NOW);
+      const st = stateOf(w, step);
       assert.ok(st && st.time != null);
       return { used: Math.round(st.used), time: Math.round(st.time) };
     });
 
   it('starts both windows at reset', () => {
-    const { data } = simulationStep(0, PERIOD, 0, 0, NOW);
-    const five = windowState(FIVE_HOUR, data, undefined, NOW);
-    const week = windowState(SEVEN_DAY, data, undefined, NOW);
+    const step = simulationStep(0, PERIOD, 0, 0, NOW);
+    const five = stateOf(FIVE_HOUR, step);
+    const week = stateOf(SEVEN_DAY, step);
     assert.ok(five && week);
     assert.equal(five.time, 0);
     assert.equal(five.used, 0);
@@ -355,18 +430,34 @@ describe('simulationStep', () => {
   });
 
   it('runs the weekly window at half speed and wraps around', () => {
-    const half = simulationStep(PERIOD / 2, PERIOD, 0, 0, NOW).data;
-    assert.equal(windowState(FIVE_HOUR, half, undefined, NOW)?.time, 50);
-    assert.equal(windowState(SEVEN_DAY, half, undefined, NOW)?.time, 25);
-    const next = simulationStep(PERIOD * 2 + PERIOD / 2, PERIOD, 0, 0, NOW).data;
-    assert.equal(windowState(FIVE_HOUR, next, undefined, NOW)?.time, 50);
-    assert.equal(windowState(SEVEN_DAY, next, undefined, NOW)?.time, 25);
+    const half = simulationStep(PERIOD / 2, PERIOD, 0, 0, NOW);
+    assert.equal(stateOf(FIVE_HOUR, half)?.time, 50);
+    assert.equal(stateOf(SEVEN_DAY, half)?.time, 25);
+    const next = simulationStep(PERIOD * 2 + PERIOD / 2, PERIOD, 0, 0, NOW);
+    assert.equal(stateOf(FIVE_HOUR, next)?.time, 50);
+    assert.equal(stateOf(SEVEN_DAY, next)?.time, 25);
+  });
+
+  it('keeps the reset time of each window fixed from the start of the simulation', () => {
+    const steps = [0, PERIOD / 3, PERIOD * 1.5, CYCLE - 1].map((t) =>
+      simulationStep(t, PERIOD, 0, 0, NOW),
+    );
+    for (const w of [FIVE_HOUR, SEVEN_DAY])
+      for (const step of steps)
+        assert.equal(step.data[w.key]?.resets_at, new Date(NOW + w.seconds * 1000).toISOString());
+  });
+
+  it('shows the time until reset of the simulated window', () => {
+    // A third of the 5-hour window and a sixth of the weekly one.
+    const step = simulationStep(PERIOD / 3, PERIOD, 0, 0, NOW);
+    assert.equal(Math.round(stateOf(FIVE_HOUR, step)?.remain ?? -1), (FIVE_HOUR.seconds * 2) / 3);
+    assert.equal(Math.round(stateOf(SEVEN_DAY, step)?.remain ?? -1), (SEVEN_DAY.seconds * 5) / 6);
   });
 
   it('goes through every level over one 5-hour window with the default thresholds', () => {
     const seen = new Set<string>();
     for (let ms = 0; ms < PERIOD; ms += 500) {
-      const st = windowState(FIVE_HOUR, simulationStep(ms, PERIOD, 0, 0, NOW).data, undefined, NOW);
+      const st = stateOf(FIVE_HOUR, simulationStep(ms, PERIOD, 0, 0, NOW));
       assert.ok(st);
       seen.add(st.level);
     }
@@ -377,7 +468,7 @@ describe('simulationStep', () => {
     const at = (t: number) => {
       const step = simulationStep(t, PERIOD, FAIL, 0, NOW);
       assert.equal(step.retryInMs, null);
-      return shown(step.data);
+      return shown(step);
     };
     assert.deepEqual(at(0), [
       { used: 0, time: 0 },
@@ -400,14 +491,15 @@ describe('simulationStep', () => {
   });
 
   it('then fails, keeping the last usage, until the retry', () => {
-    const last = simulationStep(CYCLE - 1, PERIOD, FAIL, 0, NOW).data;
+    const last = simulationStep(CYCLE - 1, PERIOD, FAIL, 0, NOW);
     const start = simulationStep(CYCLE, PERIOD, FAIL, 0, NOW);
     const end = simulationStep(CYCLE + FAIL - 1, PERIOD, FAIL, 0, NOW);
     assert.equal(start.retryInMs, FAIL);
     assert.equal(end.retryInMs, 1);
-    for (const { data } of [start, end]) {
-      assert.deepEqual(data, last);
-      assert.deepEqual(shown(data), [
+    for (const step of [start, end]) {
+      assert.deepEqual(step.data, last.data);
+      assert.deepEqual(step.clock, last.clock);
+      assert.deepEqual(shown(step), [
         { used: 100, time: 100 },
         { used: 100, time: 100 },
       ]);
@@ -431,8 +523,7 @@ describe('simulationStep', () => {
     const F = 30_000;
     const GAP = 10_000;
     const step = (t: number, gap = GAP) => simulationStep(t, P, F, gap, NOW);
-    const five = (t: number, gap = GAP) =>
-      windowState(FIVE_HOUR, step(t, gap).data, undefined, NOW);
+    const five = (t: number, gap = GAP) => stateOf(FIVE_HOUR, step(t, gap));
     const UNSTARTED = { utilization: 0, resets_at: null };
 
     it('runs the first 5-hour session from the start of the loop', () => {
@@ -442,6 +533,7 @@ describe('simulationStep', () => {
         time: 0,
         remain: FIVE_HOUR.seconds,
         level: 'under',
+        days: null,
       });
       const half = five(15_000);
       assert.equal(half?.time, 50);
@@ -463,6 +555,7 @@ describe('simulationStep', () => {
         time: 0,
         remain: FIVE_HOUR.seconds,
         level: 'under',
+        days: null,
       });
       assert.equal(five(55_000)?.time, 50);
     });
@@ -471,7 +564,7 @@ describe('simulationStep', () => {
       for (const t of [60_000, 89_999]) {
         const s = step(t);
         assert.ok(s.retryInMs != null);
-        const st = windowState(FIVE_HOUR, s.data, undefined, NOW);
+        const st = stateOf(FIVE_HOUR, s);
         // 20 s into a 30 s session: two thirds of the window, on the flat part of the curve.
         assert.equal(st?.used, 90);
         assert.equal(Math.round(st?.time ?? -1), 67);
@@ -480,7 +573,7 @@ describe('simulationStep', () => {
 
     it('leaves the weekly window as it is without the gap', () => {
       const week = (t: number) => {
-        const st = windowState(SEVEN_DAY, step(t).data, undefined, NOW);
+        const st = stateOf(SEVEN_DAY, step(t));
         assert.ok(st && st.time != null);
         return { used: Math.round(st.used), time: Math.round(st.time) };
       };
@@ -500,6 +593,7 @@ describe('simulationStep', () => {
         time: 0,
         remain: FIVE_HOUR.seconds,
         level: 'under',
+        days: null,
       });
     });
 

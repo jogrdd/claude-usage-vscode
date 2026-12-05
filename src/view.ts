@@ -51,10 +51,37 @@ const LEGEND = 'Bar = usage · line = elapsed time';
 /** The window's full name, as the detailed design titles it. */
 const windowName = (st: WindowState): string => (st.label === '5h' ? '5-hour session' : 'Weekly');
 
-/** A track with the usage fill and, when the elapsed time is known, its line. */
-function bar(st: WindowState): string {
+/** A position on a bar, in % of its length, to a thousandth of a percent. */
+const pct = (n: number): string => `${+n.toFixed(3)}%`;
+
+/**
+ * The day segments of a window over its track: a thin boundary where each day starts, except the
+ * first. With `labels`, each segment carries its day's label, twice: once for the empty part of
+ * the track, once for the part under the fill, each copy clipped to its part, so the page's styles
+ * can give each the color that reads over it. A segment too narrow for its label hides it, by the
+ * page's styles; every segment keeps its width.
+ */
+function days({ days, used }: WindowState, labels: boolean): string {
+  if (!days) return '';
+  const bounds = days.slice(1).map((d) => `<i style="left:${pct(d.start)}"></i>`);
+  const h = `<div class="days">${bounds.join('')}</div>`;
+  if (!labels) return h;
+  const spans = days
+    .map((d) => `<span style="left:${pct(d.start)};width:${pct(d.width)}"><b>${d.label}</b></span>`)
+    .join('');
+  const layer = (part: string, clip: string) =>
+    `<div class="labels ${part}" style="clip-path:inset(${clip})">${spans}</div>`;
+  return h + layer('off-fill', `0 0 0 ${pct(used)}`) + layer('on-fill', `0 ${pct(100 - used)} 0 0`);
+}
+
+/**
+ * A track with the usage fill, the window's days when it has them and, when the elapsed time is
+ * known, its line.
+ */
+function bar(st: WindowState, labels: boolean): string {
   return (
     `<div class="track"><div class="fill ${st.level}" style="width:${st.used}%"></div>` +
+    days(st, labels) +
     (st.time == null ? '' : `<div class="mark" style="left:${st.time}%"></div>`) +
     '</div>'
   );
@@ -76,7 +103,7 @@ function detailedHtml({ states, error }: ViewMessage, source: string): string {
       `<div class="row"><div class="head"><span class="title">${windowName(st)}</span>` +
       `<span class="when">resets in ${fmtReset(st.remain)}</span>` +
       `<span class="nums">${Math.round(st.used)}% used · ${t} time</span></div>` +
-      bar(st) +
+      bar(st, true) +
       '</div>';
   }
   return h + `<div class="foot">${LEGEND} · ${esc(source)}</div>`;
@@ -107,7 +134,7 @@ function compactHtml({ states, error }: ViewMessage, source: string): string {
     h +=
       `<div class="line" title="${title}">` +
       `<span class="label">${st.label === '5h' ? '5h' : 'Week'}</span>` +
-      `<div class="bar">${bar(st)}</div>` +
+      `<div class="bar">${bar(st, false)}</div>` +
       `<span class="pct">${Math.round(st.used)}%</span>` +
       `<span class="reset">${fmtReset(st.remain)}</span></div>`;
   }

@@ -3,24 +3,29 @@ import assert from 'node:assert/strict';
 import { esc, fmtReset, viewDesign, viewHtml } from '../src/view.ts';
 import type { ViewMessage } from '../src/view.ts';
 import type { WindowState } from '../src/usage.ts';
+import type { DaySegment } from '../src/weekDays.ts';
 
 const session: WindowState = {
   key: 'five_hour',
   label: '5h',
   seconds: 5 * 3600,
+  byDay: false,
   used: 62.4,
   time: 40.2,
   remain: 2 * 3600 + 13 * 60 + 20,
   level: 'warn',
+  days: null,
 };
 const weekly: WindowState = {
   key: 'seven_day',
   label: '7d',
   seconds: 7 * 86400,
+  byDay: true,
   used: 20,
   time: 55,
   remain: 354240,
   level: 'under',
+  days: null,
 };
 /** Formats any fetch time as a fixed local time. */
 const localTime = () => '14:32:05';
@@ -227,5 +232,95 @@ describe('compact view', () => {
         '<a href="#" id="details">Details</a></span>' +
         '</div>',
     );
+  });
+});
+
+describe('day segments of the weekly bar', () => {
+  /** Segments end to end from their shares of the week, in %. */
+  const segments = (days: [DaySegment['label'], number][]): DaySegment[] => {
+    let start = 0;
+    return days.map(([label, width]) => {
+      const d = { label, start, width };
+      start += width;
+      return d;
+    });
+  };
+  // A week ending on a Wednesday at midnight, the weekend at half weight: a total of 6 days.
+  const sixth = 100 / 6;
+  const weekEndingWednesday = segments([
+    ['Th', sixth],
+    ['Fr', sixth],
+    ['Sa', sixth / 2],
+    ['Su', sixth / 2],
+    ['Mo', sixth],
+    ['Tu', sixth],
+    ['We', sixth],
+  ]);
+  const withDays = (days: DaySegment[] | null) => ({ ...weekly, days });
+  const detailed = (days: DaySegment[] | null) =>
+    viewHtml(msg({ states: [null, withDays(days)] }), localTime);
+  const compact = (days: DaySegment[] | null) =>
+    viewHtml(msg({ design: 'compact', states: [null, withDays(days)] }), localTime);
+  const labelSpans =
+    '<span style="left:0%;width:16.667%"><b>Th</b></span>' +
+    '<span style="left:16.667%;width:16.667%"><b>Fr</b></span>' +
+    '<span style="left:33.333%;width:8.333%"><b>Sa</b></span>' +
+    '<span style="left:41.667%;width:8.333%"><b>Su</b></span>' +
+    '<span style="left:50%;width:16.667%"><b>Mo</b></span>' +
+    '<span style="left:66.667%;width:16.667%"><b>Tu</b></span>' +
+    '<span style="left:83.333%;width:16.667%"><b>We</b></span>';
+  const boundaries =
+    '<div class="days">' +
+    '<i style="left:16.667%"></i><i style="left:33.333%"></i><i style="left:41.667%"></i>' +
+    '<i style="left:50%"></i><i style="left:66.667%"></i><i style="left:83.333%"></i>' +
+    '</div>';
+
+  it('draws a boundary where each day starts, and each label over the empty part and the fill', () => {
+    assert.ok(
+      detailed(weekEndingWednesday).includes(
+        '<div class="track"><div class="fill under" style="width:20%"></div>' +
+          boundaries +
+          `<div class="labels off-fill" style="clip-path:inset(0 0 0 20%)">${labelSpans}</div>` +
+          `<div class="labels on-fill" style="clip-path:inset(0 80% 0 0)">${labelSpans}</div>` +
+          '<div class="mark" style="left:55%"></div></div>',
+      ),
+    );
+  });
+
+  it('draws the boundaries without labels in the compact design', () => {
+    const html = compact(weekEndingWednesday);
+    assert.ok(
+      html.includes(
+        '<div class="track"><div class="fill under" style="width:20%"></div>' +
+          boundaries +
+          '<div class="mark" style="left:55%"></div></div>',
+      ),
+    );
+    assert.ok(!html.includes('class="labels'));
+  });
+
+  it('keeps the width of a day too narrow to show anything', () => {
+    // Reset at 01:00: Thursday's last 23 hours, six days, then Thursday's first hour.
+    const html = detailed(
+      segments([
+        ['Th', (sixth * 23) / 24],
+        ['Fr', sixth],
+        ['Sa', sixth / 2],
+        ['Su', sixth / 2],
+        ['Mo', sixth],
+        ['Tu', sixth],
+        ['We', sixth],
+        ['Th', sixth / 24],
+      ]),
+    );
+    assert.ok(html.includes('<i style="left:99.306%"></i></div>'));
+    assert.ok(html.includes('<span style="left:99.306%;width:0.694%"><b>Th</b></span></div>'));
+  });
+
+  it('draws no days without segments, as for the 5-hour window or an unknown reset time', () => {
+    for (const html of [detailed(null), compact(null)]) {
+      assert.ok(!html.includes('class="days"'));
+      assert.ok(!html.includes('class="labels'));
+    }
   });
 });

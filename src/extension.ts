@@ -25,6 +25,8 @@ import type { SharedState } from './sharedCache';
 import { USAGE_ARGS, parseUsageOutput, resultMessage } from './cliUsage';
 import { viewDesign } from './view';
 import type { ViewMessage } from './view';
+import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
+import type { WeekCalendar } from './weekDays';
 
 /** The Claude Code extension for VS Code, which ships the `claude` binary. */
 const CLAUDE_CODE_EXTENSION = 'anthropic.claude-code';
@@ -45,6 +47,11 @@ const SIM_TICK_MS = 1000;
 const SIM_UNSTARTED_MS = 10_000;
 /** Seconds per 5-hour window in the preview; the weekly window takes twice as long. */
 const PREVIEW_PERIOD_MS = 30_000;
+/**
+ * globalState key of the time zone the view last reported: the VS Code UI's, which the extension
+ * host cannot read (UTC in most containers). Kept across restarts for the status bar.
+ */
+const REPORTED_ZONE_KEY = 'reportedTimeZone';
 
 let ctx: vscode.ExtensionContext;
 let statusItems: vscode.StatusBarItem[] = [];
@@ -324,6 +331,24 @@ function thresholds(): Thresholds {
   };
 }
 
+/** The day weights, in the time zone the settings or the view give. */
+function calendar(): WeekCalendar {
+  return {
+    weights: effectiveWeights(cfg('dayWeights')),
+    timeZone: daysTimeZone(
+      cfg('timeZone'),
+      ctx.globalState.get(REPORTED_ZONE_KEY),
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ),
+  };
+}
+
+/** Keeps the time zone the view reports, and redraws with it when it changed. */
+function onReportedTimeZone(timeZone: unknown): void {
+  if (!isTimeZone(timeZone) || timeZone === ctx.globalState.get(REPORTED_ZONE_KEY)) return;
+  void ctx.globalState.update(REPORTED_ZONE_KEY, timeZone).then(render);
+}
+
 function statusParts(): StatusParts {
   return {
     bar: cfg<boolean>('statusBar.showBar') ?? DEFAULT_STATUS_PARTS.bar,
@@ -337,7 +362,7 @@ async function chooseBarStyle(): Promise<void> {
   const current = cfg<string>('statusBar.barStyle');
   const items = Object.entries(BAR_STYLES).map(([id, style]) => ({
     id,
-    label: `${textBar({ used: 62, time: 40 }, style)}   ${textBar({ used: 35, time: 70 }, style)}`,
+    label: `${textBar({ used: 62, time: 40 }, style)}`,
     description: id === current ? `${id} (current)` : id,
   }));
   const pick = vscode.window.createQuickPick<(typeof items)[number]>();
@@ -412,11 +437,12 @@ function errorText(now = Date.now()): string | null {
 function render(): void {
   if (sim?.endsAt && Date.now() >= sim.endsAt) return stopPreview();
   const limits = thresholds();
+  const days = calendar();
   const parts = statusParts();
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
   const step =
-    sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, sim.unstartedMs, now);
+    sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, sim.unstartedMs, sim.start);
   const data = step ? step.data : lastData;
   const error = !step
     ? errorText(now)
@@ -424,7 +450,7 @@ function render(): void {
       ? null
       : `${SIM_ERROR} Retrying in ${fmtWait(step.retryInMs)}.`;
   const { states, placeholder } = shownStates(
-    WINDOWS.map((w) => windowState(w, data, limits)),
+    WINDOWS.map((w) => windowState(w, data, limits, days, step ? step.clock[w.key] : now)),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
   const source = sim?.endsAt
@@ -498,6 +524,16 @@ function viewPage(webview: vscode.Webview): string {
   .ok   { background: var(--vscode-charts-green); }
   .warn { background: var(--vscode-charts-yellow); }
   .bad  { background: var(--vscode-charts-red); }
+  /* The day boundaries and the labels over the fill take the color of the view's background. */
+  .track { --bg: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+  .days, .labels { position: absolute; inset: 0; pointer-events: none; }
+  .days i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
+  .labels span { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; container: day / inline-size; }
+  .labels b { font-weight: normal; font-size: 9px; line-height: 1; opacity: .6; }
+  .off-fill b { color: var(--vscode-foreground); }
+  .on-fill b { color: var(--bg); }
+  /* A day too narrow for its label shows none. */
+  @container day (max-width: 15.98px) { .labels b { display: none; } }
   .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--vscode-foreground); }
   .err { color: var(--vscode-errorForeground); margin-bottom: 10px; }
   .foot { opacity: .6; font-size: .85em; }
@@ -598,8 +634,9 @@ export function activate(context: vscode.ExtensionContext): void {
           localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'dist')],
         };
         v.webview.html = viewPage(v.webview);
-        v.webview.onDidReceiveMessage((m: { command?: string }) => {
+        v.webview.onDidReceiveMessage((m: { command?: string; timeZone?: unknown }) => {
           if (m?.command === 'showLastError') void showLastError();
+          else if (m?.command === 'timeZone') onReportedTimeZone(m.timeZone);
         });
         v.onDidDispose(() => {
           view = undefined;
