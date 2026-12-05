@@ -3,6 +3,12 @@
 All notable changes to this extension are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The weekly bar of the Claude Usage view is rounded again on its left end when the week resets just before midnight.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added

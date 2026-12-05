@@ -527,6 +527,9 @@ function viewPage(webview: vscode.Webview): string {
   /* The day boundaries and the labels over the fill take the color of the view's background. */
   .track { --bg: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
   .days, .labels { position: absolute; inset: 0; pointer-events: none; }
+  /* No boundary in the track's rounded ends: one there, such as after the last minute of a day
+     when the week resets at 23:59, would cut the corner of the fill. */
+  .days { clip-path: inset(0 3px); }
   .days i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
   .labels span { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; container: day / inline-size; }
   .labels b { font-weight: normal; font-size: 9px; line-height: 1; opacity: .6; }
