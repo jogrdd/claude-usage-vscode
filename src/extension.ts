@@ -524,6 +524,16 @@ function viewPage(webview: vscode.Webview): string {
   .ok   { background: var(--vscode-charts-green); }
   .warn { background: var(--vscode-charts-yellow); }
   .bad  { background: var(--vscode-charts-red); }
+  /* The day boundaries and the labels over the fill take the color of the view's background. */
+  .track { --bg: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+  .days, .labels { position: absolute; inset: 0; pointer-events: none; }
+  .days i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
+  .labels span { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; container: day / inline-size; }
+  .labels b { font-weight: normal; font-size: 9px; line-height: 1; opacity: .6; }
+  .off-fill b { color: var(--vscode-foreground); }
+  .on-fill b { color: var(--bg); }
+  /* A day too narrow for its label shows none. */
+  @container day (max-width: 15.98px) { .labels b { display: none; } }
   .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--vscode-foreground); }
   .err { color: var(--vscode-errorForeground); margin-bottom: 10px; }
   .foot { opacity: .6; font-size: .85em; }

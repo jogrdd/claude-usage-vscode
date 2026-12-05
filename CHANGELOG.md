@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A compact design for the Claude Usage view (`view.design`): one line per window, at most half the height, with the details on hover.
 - A weight for each day of the week (`dayWeights`): the weekly elapsed time grows at your own pace, so a quiet weekend no longer makes the weekly bar look ahead or behind. It applies to the status bar, the colors and the view.
 - A setting for the time zone of those days (`timeZone`). By default it is the one VS Code shows times in.
+- The Claude Usage view splits the weekly bar into its days, each as wide as its weight, labeled in the detailed design.
 
 ### Changed
 
