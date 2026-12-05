@@ -362,7 +362,7 @@ async function chooseBarStyle(): Promise<void> {
   const current = cfg<string>('statusBar.barStyle');
   const items = Object.entries(BAR_STYLES).map(([id, style]) => ({
     id,
-    label: `${textBar({ used: 62, time: 40 }, style)}   ${textBar({ used: 35, time: 70 }, style)}`,
+    label: `${textBar({ used: 62, time: 40 }, style)}`,
     description: id === current ? `${id} (current)` : id,
   }));
   const pick = vscode.window.createQuickPick<(typeof items)[number]>();

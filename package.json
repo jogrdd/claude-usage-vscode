@@ -75,142 +75,8 @@
     "configuration": {
       "title": "Claude Usage",
       "properties": {
-        "claudeUsage.thresholdBase": {
-          "order": 1,
-          "type": "string",
-          "enum": [
-            "remaining",
-            "total"
-          ],
-          "enumDescriptions": [
-            "Thresholds are a % of the time left in the window: 10% with 60% of the window elapsed allows 4 points ahead.",
-            "Thresholds are points of the whole window: 10% always allows 10 points ahead."
-          ],
-          "default": "remaining",
-          "markdownDescription": "What the yellow and red thresholds are a percentage of. [Preview the colors](command:claudeUsage.preview) with the current settings."
-        },
-        "claudeUsage.yellowThreshold": {
-          "order": 2,
-          "type": "number",
-          "default": 15,
-          "minimum": 0,
-          "maximum": 100,
-          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from green to yellow, in % (see `#claudeUsage.thresholdBase#`). At or below elapsed time, the bar is white."
-        },
-        "claudeUsage.redThreshold": {
-          "order": 3,
-          "type": "number",
-          "default": 50,
-          "minimum": 0,
-          "maximum": 100,
-          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from yellow to red, in % (see `#claudeUsage.thresholdBase#`)."
-        },
-        "claudeUsage.statusBar.showBar": {
-          "order": 4,
-          "type": "boolean",
-          "default": true,
-          "description": "Show the bar graph in the status bar."
-        },
-        "claudeUsage.statusBar.barStyle": {
-          "order": 5,
-          "type": "string",
-          "enum": [
-            "blocks",
-            "blocks-medium-shade",
-            "parallelograms",
-            "circles",
-            "diamonds",
-            "double-line-cross",
-            "double-line-tee",
-            "heavy-dashed",
-            "small-squares",
-            "braille-line",
-            "operators"
-          ],
-          "enumDescriptions": [
-            "████│█░░░░   ████░░░│░░",
-            "████│█▒▒▒▒   ████▒▒▒│▒▒",
-            "▰▰▰▰│▰▱▱▱▱   ▰▰▰▰▱▱▱│▱▱",
-            "●●●●│●○○○○   ●●●●○○○│○○",
-            "◆◆◆◆│◆◇◇◇◇   ◆◆◆◆◇◇◇│◇◇",
-            "════╪═────   ════───┼──",
-            "════╤═────   ════───┬──",
-            "━━━━╋━╌╌╌╌   ━━━━╌╌╌│╌╌",
-            "▪▪▪▪│▪▫▫▫▫   ▪▪▪▪▫▫▫│▫▫",
-            "▕⠒⠒⠒⠒⡗⠒⠀⠀⠀⠀▏   ▕⠒⠒⠒⠒⠀⠀⠀⡇⠀⠀▏",
-            "====|=−−−−   ====−−−|−−"
-          ],
-          "default": "blocks",
-          "markdownDescription": "Glyphs of the bar graph in the status bar. Some fonts lack some glyphs or draw them at uneven widths: [try the styles live](command:claudeUsage.chooseBarStyle) in the status bar."
-        },
-        "claudeUsage.statusBar.showUsage": {
-          "order": 6,
-          "type": "boolean",
-          "default": true,
-          "description": "Show the usage % in the status bar."
-        },
-        "claudeUsage.statusBar.showTime": {
-          "order": 7,
-          "type": "boolean",
-          "default": true,
-          "description": "Show the elapsed time % of the window (⏱) in the status bar."
-        },
-        "claudeUsage.statusBar.alignment": {
-          "order": 8,
-          "type": "string",
-          "enum": [
-            "right",
-            "left"
-          ],
-          "enumDescriptions": [
-            "On the right side of the status bar.",
-            "On the left side of the status bar."
-          ],
-          "default": "right",
-          "description": "Side of the status bar the usage is shown on."
-        },
-        "claudeUsage.statusBar.priority": {
-          "order": 9,
-          "type": "number",
-          "default": 0,
-          "markdownDescription": "Position of the usage among the other items on the same side of the status bar (see `#claudeUsage.statusBar.alignment#`): the higher the number, the further left. Raise or lower it to move the usage past the items of other extensions."
-        },
-        "claudeUsage.hideUnstartedSession": {
-          "order": 10,
-          "type": "boolean",
-          "default": false,
-          "description": "Hide the 5-hour session in the status bar and in the Claude Usage view while it has not started (0% used, no reset time). The weekly limit always shows."
-        },
-        "claudeUsage.view.design": {
-          "order": 11,
-          "type": "string",
-          "enum": [
-            "detailed",
-            "compact"
-          ],
-          "enumDescriptions": [
-            "Each window on two lines: its name, the time until reset, usage and elapsed time, then the bar. A footer gives the data source.",
-            "Each window on one line: the bar, usage and time until reset, at most half the height. Hover over a line for the details."
-          ],
-          "default": "detailed",
-          "description": "Design of the Claude Usage view."
-        },
-        "claudeUsage.pollSeconds": {
-          "order": 12,
-          "type": "number",
-          "default": 120,
-          "minimum": 30,
-          "description": "How often the usage is asked from Claude Code (seconds), once for all open VS Code windows that use the same Claude login. Elapsed time is updated locally every 30 s."
-        },
-        "claudeUsage.claudePath": {
-          "order": 13,
-          "type": "string",
-          "default": "",
-          "scope": "machine-overridable",
-          "description": "Path to the Claude Code binary (claude) that reports the usage. Empty = the one that comes with the Claude Code extension, else claude on the PATH."
-        },
         "claudeUsage.dayWeights": {
-          "order": 14,
+          "order": 1,
           "type": "object",
           "properties": {
             "Monday": {
@@ -252,10 +118,10 @@
             "Saturday": 1,
             "Sunday": 1
           },
-          "markdownDescription": "Weight of each day of the week in the weekly elapsed time: the elapsed time grows faster on a day that weighs more, so the colors compare usage with the share of your week actually done. Weights are relative to each other: with the weekend at 0.5, a weekend day counts half a weekday. 0 leaves a day out. The days follow `#claudeUsage.timeZone#`."
+          "markdownDescription": "Weight of each day of the week in the weekly elapsed time. Weights are relative to each other: with the weekend at 0.5, a weekend day counts half a weekday. 0 leaves a day out. The days follow `#claudeUsage.timeZone#`."
         },
         "claudeUsage.timeZone": {
-          "order": 15,
+          "order": 2,
           "type": "string",
           "default": "",
           "enum": [
@@ -577,7 +443,141 @@
           "enumItemLabels": [
             "Automatic"
           ],
-          "markdownDescription": "Time zone in which the days of `#claudeUsage.dayWeights#` start and end; a region such as `Europe/Paris` follows summer time by itself. **Automatic**: the time zone VS Code shows times in, as the Claude Usage view reports it when it opens. Until the view has been opened once, the time zone of the extension host is used, which is UTC in most dev containers. A name that is not known counts as Automatic."
+          "markdownDescription": "Time zone in which the days of `#claudeUsage.dayWeights#` start and end. It follows summer time by itself (except UTC). **Automatic**: the time zone VS Code shows times in; on a remote host, the host's until the view is opened once. A name that is not known counts as Automatic."
+        },
+        "claudeUsage.thresholdBase": {
+          "order": 3,
+          "type": "string",
+          "enum": [
+            "remaining",
+            "total"
+          ],
+          "enumDescriptions": [
+            "Thresholds are a % of the time left in the window: 10% with 60% of the window elapsed allows 4 points ahead.",
+            "Thresholds are points of the whole window: 10% always allows 10 points ahead."
+          ],
+          "default": "remaining",
+          "markdownDescription": "What the yellow and red thresholds are a percentage of. [Preview the colors](command:claudeUsage.preview) with the current settings."
+        },
+        "claudeUsage.yellowThreshold": {
+          "order": 4,
+          "type": "number",
+          "default": 15,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from green to yellow, in % (see `#claudeUsage.thresholdBase#`). At or below elapsed time, the bar is white."
+        },
+        "claudeUsage.redThreshold": {
+          "order": 5,
+          "type": "number",
+          "default": 50,
+          "minimum": 0,
+          "maximum": 100,
+          "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from yellow to red, in % (see `#claudeUsage.thresholdBase#`)."
+        },
+        "claudeUsage.statusBar.showBar": {
+          "order": 6,
+          "type": "boolean",
+          "default": true,
+          "description": "Show the bar graph in the status bar."
+        },
+        "claudeUsage.statusBar.barStyle": {
+          "order": 7,
+          "type": "string",
+          "enum": [
+            "blocks",
+            "blocks-medium-shade",
+            "parallelograms",
+            "circles",
+            "diamonds",
+            "double-line-cross",
+            "double-line-tee",
+            "heavy-dashed",
+            "small-squares",
+            "braille-line",
+            "operators"
+          ],
+          "enumDescriptions": [
+            "████│█░░░░",
+            "████│█▒▒▒▒",
+            "▰▰▰▰│▰▱▱▱▱",
+            "●●●●│●○○○○",
+            "◆◆◆◆│◆◇◇◇◇",
+            "════╪═────",
+            "════╤═────",
+            "━━━━╋━╌╌╌╌",
+            "▪▪▪▪│▪▫▫▫▫",
+            "▕⠒⠒⠒⠒⡗⠒⠀⠀⠀⠀▏",
+            "====|=−−−−"
+          ],
+          "default": "blocks",
+          "markdownDescription": "Glyphs of the bar graph in the status bar. Some fonts lack some glyphs or draw them at uneven widths: [try the styles live](command:claudeUsage.chooseBarStyle) in the status bar."
+        },
+        "claudeUsage.statusBar.showUsage": {
+          "order": 8,
+          "type": "boolean",
+          "default": true,
+          "description": "Show the usage % in the status bar."
+        },
+        "claudeUsage.statusBar.showTime": {
+          "order": 9,
+          "type": "boolean",
+          "default": true,
+          "description": "Show the elapsed time % of the window (⏱) in the status bar."
+        },
+        "claudeUsage.statusBar.alignment": {
+          "order": 10,
+          "type": "string",
+          "enum": [
+            "right",
+            "left"
+          ],
+          "enumDescriptions": [
+            "On the right side of the status bar.",
+            "On the left side of the status bar."
+          ],
+          "default": "right",
+          "description": "Side of the status bar the usage is shown on."
+        },
+        "claudeUsage.statusBar.priority": {
+          "order": 11,
+          "type": "number",
+          "default": 0,
+          "markdownDescription": "Position of the usage among the other items on the same side of the status bar (see `#claudeUsage.statusBar.alignment#`): the higher the number, the further left. Raise or lower it to move the usage past the items of other extensions."
+        },
+        "claudeUsage.hideUnstartedSession": {
+          "order": 12,
+          "type": "boolean",
+          "default": false,
+          "description": "Hide the 5-hour session in the status bar and in the Claude Usage view while it has not started (0% used, no reset time). The weekly limit always shows."
+        },
+        "claudeUsage.view.design": {
+          "order": 13,
+          "type": "string",
+          "enum": [
+            "detailed",
+            "compact"
+          ],
+          "enumDescriptions": [
+            "Each window on two lines: its name, the time until reset, usage and elapsed time, then the bar. A footer gives the data source.",
+            "Each window on one line: the bar, usage and time until reset, at most half the height. Hover over a line for the details."
+          ],
+          "default": "detailed",
+          "description": "Design of the Claude Usage view."
+        },
+        "claudeUsage.pollSeconds": {
+          "order": 14,
+          "type": "number",
+          "default": 120,
+          "minimum": 30,
+          "description": "How often the usage is asked from Claude Code (seconds), once for all open VS Code windows that use the same Claude login. Elapsed time is updated locally every 30 s."
+        },
+        "claudeUsage.claudePath": {
+          "order": 15,
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Path to the Claude Code binary (claude) that reports the usage. Empty = the one that comes with the Claude Code extension, else claude on the PATH."
         }
       }
     }

@@ -368,7 +368,7 @@ describe('barStyle', () => {
       prop.enumDescriptions,
       prop.enum.map((id) => {
         const style = barStyle(id);
-        return `${textBar({ used: 62, time: 40 }, style)}   ${textBar({ used: 35, time: 70 }, style)}`;
+        return `${textBar({ used: 62, time: 40 }, style)}`;
       }),
     );
   });
