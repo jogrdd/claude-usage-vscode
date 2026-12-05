@@ -416,7 +416,7 @@ function render(): void {
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
   const step =
-    sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, sim.unstartedMs, now);
+    sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, sim.unstartedMs, sim.start);
   const data = step ? step.data : lastData;
   const error = !step
     ? errorText(now)
@@ -424,7 +424,7 @@ function render(): void {
       ? null
       : `${SIM_ERROR} Retrying in ${fmtWait(step.retryInMs)}.`;
   const { states, placeholder } = shownStates(
-    WINDOWS.map((w) => windowState(w, data, limits)),
+    WINDOWS.map((w) => windowState(w, data, limits, step ? step.clock[w.key] : now)),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
   const source = sim?.endsAt
