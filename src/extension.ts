@@ -572,7 +572,7 @@ function openShared(): void {
   unwatch?.();
   const config = claudeConfigDir();
   const dir = fs.existsSync(config)
-    ? path.join(config, 'claude-usage-bars')
+    ? path.join(config, 'claude-usage-hpee5o')
     : ctx.globalStorageUri.fsPath;
   const cache = new SharedCache(dir);
   shared = cache;

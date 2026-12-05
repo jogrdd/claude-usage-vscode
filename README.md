@@ -48,7 +48,7 @@ servers, and without adding a session to your history.
 - **Which `claude`**: the one that comes with the Claude Code extension, else `claude` on the PATH. Set
   `claudePath` to use another one.
 - **How often**: every `pollSeconds` (default 120 s), once for all open VS Code windows that use the same Claude login.
-  They share the result through `claude-usage-bars/` in Claude Code's config folder (`~/.claude`, or
+  They share the result through `claude-usage-hpee5o/` in Claude Code's config folder (`~/.claude`, or
   `$CLAUDE_CONFIG_DIR`). Dev containers that mount the same Claude config volume share it too.
 
 The report is meant to be read by people, not programs: a new Claude Code version may word it differently. The extension

@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - The weekly bar of the Claude Usage view is rounded again on its left end when the week resets just before midnight.
 
+### Changed
+
+- Shared usage directory
+
 ## [0.4.0] - 2026-12-05
 
 ### Added
