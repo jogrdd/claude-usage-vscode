@@ -25,12 +25,17 @@ const segments = (weights: number[], reset: string, timeZone = PARIS) =>
     r2(width),
   ]);
 
+/** A setting as package.json declares it. */
+function declared(name: string): { default: object; enum?: string[]; enumItemLabels?: string[] } {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    contributes: { configuration: { properties: Record<string, ReturnType<typeof declared>> } };
+  };
+  return pkg.contributes.configuration.properties[name];
+}
+
 describe('effectiveWeights', () => {
   it('names the days as the setting declares them in package.json', () => {
-    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
-      contributes: { configuration: { properties: Record<string, { default: object }> } };
-    };
-    const setting = pkg.contributes.configuration.properties['claudeUsage.dayWeights'];
+    const setting = declared('claudeUsage.dayWeights');
     assert.deepEqual(Object.keys(setting.default), [...DAYS]);
     assert.deepEqual(effectiveWeights(setting.default), EVEN);
   });
@@ -100,6 +105,16 @@ describe('time zone of the days', () => {
   it("else UTC, when the extension host's zone is unknown", () => {
     assert.equal(daysTimeZone('', undefined, 'Etc/Unknown'), 'UTC');
     assert.equal(daysTimeZone(undefined, undefined, ''), 'UTC');
+  });
+  it('offers Automatic first, then known zones in order, in the settings list', () => {
+    const setting = declared('claudeUsage.timeZone');
+    const [automatic, ...zones] = setting.enum ?? [];
+    assert.equal(automatic, '');
+    assert.equal(setting.default, '');
+    assert.equal(setting.enumItemLabels?.[0], 'Automatic');
+    assert.ok(zones.includes('UTC') && zones.includes(PARIS) && zones.includes('Europe/Kyiv'));
+    assert.deepEqual(zones, [...new Set(zones)].sort(), 'sorted, without duplicates');
+    for (const z of zones) assert.equal(isTimeZone(z), true, z);
   });
 });
 

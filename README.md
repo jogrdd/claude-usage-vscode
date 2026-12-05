@@ -19,8 +19,9 @@ If you use Claude less on some days, give each day of the week a weight in `dayW
 grows at your pace, and the colors compare your usage with the share of your week actually done. With the weekend at
 `0.5`, a weekend day counts half a weekday; `0` leaves a day out, and the elapsed time stands still on it. Days run from
 midnight to midnight in the time zone VS Code shows times in, as the Claude Usage view reports it once it has been
-opened, or in the one set in `timeZone`, such as `Europe/Paris`. In the Claude Usage view, the weekly bar is split
-into its days, each as wide as its weight, so you see which day the elapsed-time line is in.
+opened, or in the one chosen in the `timeZone` list, such as `Europe/Paris`, or in a fixed offset such as `+01:00` typed
+in settings.json. In the Claude Usage view, the weekly bar is split into its days, each as wide as its weight, so you
+see which day the elapsed-time line is in.
 
 To see the colors your thresholds give, click **Preview the colors** under the threshold settings, or run
 **Claude Usage: Preview colors**. Both bars run through a whole window with fake usage in one minute, then show your

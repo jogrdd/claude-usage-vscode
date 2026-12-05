@@ -4,6 +4,7 @@
 .vscode/**
 .vscode-test/**
 src/**
+scripts/**
 test/**
 out/**
 node_modules/**

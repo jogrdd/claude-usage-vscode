@@ -25,6 +25,8 @@ To check the colors and the reset without waiting hours, choose **Run Extension 
 
 Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), the days of the week and their time zone in [`src/weekDays.ts`](src/weekDays.ts), and the content of the Claude Usage view in [`src/view.ts`](src/view.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
 
+The list of the **Time Zone** setting is a snapshot of the tz database in `package.json`. To refresh it, run `node scripts/time-zones.mjs`: it reads `/usr/share/zoneinfo/zone1970.tab` (present in the dev container), or the `zone1970.tab` whose path you give it, and keeps every zone under its current name, plus `UTC`.
+
 To try a packaged build in your own VS Code: `code --install-extension claude-usage-hpee5o-<version>.vsix`.
 
 ## CI
