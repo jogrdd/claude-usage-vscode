@@ -15,6 +15,12 @@ By default (`thresholdBase: remaining`) the thresholds are a percentage of the t
 as the reset nears: with 60% elapsed, 15% of the remaining 40 allows 6 points ahead. Set `thresholdBase` to `total` to
 count them in points of the whole window instead.
 
+If you use Claude less on some days, give each day of the week a weight in `dayWeights`: the weekly elapsed time then
+grows at your pace, and the colors compare your usage with the share of your week actually done. With the weekend at
+`0.5`, a weekend day counts half a weekday; `0` leaves a day out, and the elapsed time stands still on it. Days run from
+midnight to midnight in the time zone VS Code shows times in, as the Claude Usage view reports it once it has been
+opened, or in the one set in `timeZone`, such as `Europe/Paris`.
+
 To see the colors your thresholds give, click **Preview the colors** under the threshold settings, or run
 **Claude Usage: Preview colors**. Both bars run through a whole window with fake usage in one minute, then show your
 real usage again; click the status bar to end the preview sooner.

@@ -23,7 +23,7 @@ To check the colors and the reset without waiting hours, choose **Run Extension 
 | `npm run check`     | Everything CI checks: typecheck, lint, format, tests                                       |
 | `npm run package`   | Build in production mode and write the `.vsix`                                             |
 
-Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), and the content of the Claude Usage view in [`src/view.ts`](src/view.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
+Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), the days of the week and their time zone in [`src/weekDays.ts`](src/weekDays.ts), and the content of the Claude Usage view in [`src/view.ts`](src/view.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
 
 To try a packaged build in your own VS Code: `code --install-extension claude-usage-hpee5o-<version>.vsix`.
 

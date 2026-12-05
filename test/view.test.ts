@@ -8,19 +8,23 @@ const session: WindowState = {
   key: 'five_hour',
   label: '5h',
   seconds: 5 * 3600,
+  byDay: false,
   used: 62.4,
   time: 40.2,
   remain: 2 * 3600 + 13 * 60 + 20,
   level: 'warn',
+  days: null,
 };
 const weekly: WindowState = {
   key: 'seven_day',
   label: '7d',
   seconds: 7 * 86400,
+  byDay: true,
   used: 20,
   time: 55,
   remain: 354240,
   level: 'under',
+  days: null,
 };
 /** Formats any fetch time as a fixed local time. */
 const localTime = () => '14:32:05';

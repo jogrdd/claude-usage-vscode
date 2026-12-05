@@ -208,6 +208,57 @@
           "default": "",
           "scope": "machine-overridable",
           "description": "Path to the Claude Code binary (claude) that reports the usage. Empty = the one that comes with the Claude Code extension, else claude on the PATH."
+        },
+        "claudeUsage.dayWeights": {
+          "order": 14,
+          "type": "object",
+          "properties": {
+            "Monday": {
+              "type": "number",
+              "minimum": 0
+            },
+            "Tuesday": {
+              "type": "number",
+              "minimum": 0
+            },
+            "Wednesday": {
+              "type": "number",
+              "minimum": 0
+            },
+            "Thursday": {
+              "type": "number",
+              "minimum": 0
+            },
+            "Friday": {
+              "type": "number",
+              "minimum": 0
+            },
+            "Saturday": {
+              "type": "number",
+              "minimum": 0
+            },
+            "Sunday": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "default": {
+            "Monday": 1,
+            "Tuesday": 1,
+            "Wednesday": 1,
+            "Thursday": 1,
+            "Friday": 1,
+            "Saturday": 1,
+            "Sunday": 1
+          },
+          "markdownDescription": "Weight of each day of the week in the weekly elapsed time: the elapsed time grows faster on a day that weighs more, so the colors compare usage with the share of your week actually done. Weights are relative to each other: with the weekend at 0.5, a weekend day counts half a weekday. 0 leaves a day out. The days follow `#claudeUsage.timeZone#`."
+        },
+        "claudeUsage.timeZone": {
+          "order": 15,
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Time zone in which the days of `#claudeUsage.dayWeights#` start and end, as an IANA name such as `Europe/Paris`; a region name follows summer time by itself. Empty, or a name that is not known: automatic, the time zone VS Code shows times in, as the Claude Usage view reports it when it opens. Until the view has been opened once, the time zone of the extension host is used, which is UTC in most dev containers."
         }
       }
     }

@@ -1,14 +1,18 @@
 // Pure display logic: no `vscode` import, so it can be unit-tested with plain Node.
+import { weightWindow } from './weekDays.ts';
+import type { DaySegment, WeekCalendar } from './weekDays.ts';
 
 export interface WindowDef {
   key: 'five_hour' | 'seven_day';
   label: string;
   seconds: number;
+  /** Its elapsed time is weighted by day of the week, and its bar shows the days. */
+  byDay: boolean;
 }
 
 export const WINDOWS: readonly WindowDef[] = [
-  { key: 'five_hour', label: '5h', seconds: 5 * 3600 },
-  { key: 'seven_day', label: '7d', seconds: 7 * 86400 },
+  { key: 'five_hour', label: '5h', seconds: 5 * 3600, byDay: false },
+  { key: 'seven_day', label: '7d', seconds: 7 * 86400, byDay: true },
 ];
 
 /** One window of the usage, as Claude Code's /usage reports it (see cliUsage.ts). */
@@ -49,18 +53,24 @@ export function levelFor(used: number, time: number | null, t: Thresholds): Leve
 export interface WindowState extends WindowDef {
   /** Usage of the window, 0–100. */
   used: number;
-  /** Elapsed time of the window, 0–100, or null when the reset time is unknown. */
+  /**
+   * Elapsed time of the window, 0–100, or null when the reset time is unknown. Weighted by day of
+   * the week for a window `byDay`.
+   */
   time: number | null;
   /** Seconds until reset, or null when unknown. */
   remain: number | null;
   level: Level;
+  /** The days of a window `byDay` on its bar; null for another window or an unknown reset time. */
+  days: DaySegment[] | null;
 }
 
-/** Build the display model for one window. */
+/** Build the display model for one window; `calendar` weights the days of a window `byDay`. */
 export function windowState(
   w: WindowDef,
   data: UsageData | null,
   thresholds: Thresholds = DEFAULT_THRESHOLDS,
+  calendar: WeekCalendar,
   now = Date.now(),
 ): WindowState | null {
   const d = data?.[w.key];
@@ -68,11 +78,14 @@ export function windowState(
   const used = Math.max(0, Math.min(100, Number(d.utilization)));
   let time: number | null = null;
   let remain: number | null = null;
+  let days: DaySegment[] | null = null;
   if (d.resets_at) {
-    remain = Math.max(0, (Date.parse(d.resets_at) - now) / 1000);
-    time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
+    const reset = Date.parse(d.resets_at);
+    remain = Math.max(0, (reset - now) / 1000);
+    if (w.byDay) ({ time, days } = weightWindow(reset, w.seconds, calendar, now));
+    else time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
   }
-  return { ...w, used, time, remain, level: levelFor(used, time, thresholds) };
+  return { ...w, used, time, remain, level: levelFor(used, time, thresholds), days };
 }
 
 /**

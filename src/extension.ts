@@ -25,6 +25,8 @@ import type { SharedState } from './sharedCache';
 import { USAGE_ARGS, parseUsageOutput, resultMessage } from './cliUsage';
 import { viewDesign } from './view';
 import type { ViewMessage } from './view';
+import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
+import type { WeekCalendar } from './weekDays';
 
 /** The Claude Code extension for VS Code, which ships the `claude` binary. */
 const CLAUDE_CODE_EXTENSION = 'anthropic.claude-code';
@@ -45,6 +47,11 @@ const SIM_TICK_MS = 1000;
 const SIM_UNSTARTED_MS = 10_000;
 /** Seconds per 5-hour window in the preview; the weekly window takes twice as long. */
 const PREVIEW_PERIOD_MS = 30_000;
+/**
+ * globalState key of the time zone the view last reported: the VS Code UI's, which the extension
+ * host cannot read (UTC in most containers). Kept across restarts for the status bar.
+ */
+const REPORTED_ZONE_KEY = 'reportedTimeZone';
 
 let ctx: vscode.ExtensionContext;
 let statusItems: vscode.StatusBarItem[] = [];
@@ -324,6 +331,24 @@ function thresholds(): Thresholds {
   };
 }
 
+/** The day weights, in the time zone the settings or the view give. */
+function calendar(): WeekCalendar {
+  return {
+    weights: effectiveWeights(cfg('dayWeights')),
+    timeZone: daysTimeZone(
+      cfg('timeZone'),
+      ctx.globalState.get(REPORTED_ZONE_KEY),
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ),
+  };
+}
+
+/** Keeps the time zone the view reports, and redraws with it when it changed. */
+function onReportedTimeZone(timeZone: unknown): void {
+  if (!isTimeZone(timeZone) || timeZone === ctx.globalState.get(REPORTED_ZONE_KEY)) return;
+  void ctx.globalState.update(REPORTED_ZONE_KEY, timeZone).then(render);
+}
+
 function statusParts(): StatusParts {
   return {
     bar: cfg<boolean>('statusBar.showBar') ?? DEFAULT_STATUS_PARTS.bar,
@@ -412,6 +437,7 @@ function errorText(now = Date.now()): string | null {
 function render(): void {
   if (sim?.endsAt && Date.now() >= sim.endsAt) return stopPreview();
   const limits = thresholds();
+  const days = calendar();
   const parts = statusParts();
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
@@ -424,7 +450,7 @@ function render(): void {
       ? null
       : `${SIM_ERROR} Retrying in ${fmtWait(step.retryInMs)}.`;
   const { states, placeholder } = shownStates(
-    WINDOWS.map((w) => windowState(w, data, limits, step ? step.clock[w.key] : now)),
+    WINDOWS.map((w) => windowState(w, data, limits, days, step ? step.clock[w.key] : now)),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
   const source = sim?.endsAt
@@ -598,8 +624,9 @@ export function activate(context: vscode.ExtensionContext): void {
           localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'dist')],
         };
         v.webview.html = viewPage(v.webview);
-        v.webview.onDidReceiveMessage((m: { command?: string }) => {
+        v.webview.onDidReceiveMessage((m: { command?: string; timeZone?: unknown }) => {
           if (m?.command === 'showLastError') void showLastError();
+          else if (m?.command === 'timeZone') onReportedTimeZone(m.timeZone);
         });
         v.onDidDispose(() => {
           view = undefined;
