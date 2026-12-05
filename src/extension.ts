@@ -19,10 +19,12 @@ import {
   textBar,
   windowState,
 } from './usage';
-import type { Level, StatusParts, Thresholds, UsageData, WindowState } from './usage';
+import type { Level, StatusParts, Thresholds, UsageData } from './usage';
 import { SharedCache, backoffDelay, isFresh } from './sharedCache';
 import type { SharedState } from './sharedCache';
 import { USAGE_ARGS, parseUsageOutput, resultMessage } from './cliUsage';
+import { viewDesign } from './view';
+import type { ViewMessage } from './view';
 
 /** The Claude Code extension for VS Code, which ships the `claude` binary. */
 const CLAUDE_CODE_EXTENSION = 'anthropic.claude-code';
@@ -370,20 +372,6 @@ const LEVEL_COLOR: Record<Level, string | undefined> = {
   bad: 'charts.red',
 };
 
-/** Message posted to the webview on every render. */
-interface ViewMessage {
-  states: (WindowState | null)[];
-  error: string | null;
-  /** Where the data comes from, e.g. "fetched 2 min ago". */
-  source: string;
-  /**
-   * When the real usage was fetched (epoch ms), null in a simulation or before any fetch. The
-   * view shows it as a local time: it runs in the VS Code UI, which knows the user's time zone,
-   * unlike the extension host (UTC in most containers).
-   */
-  fetchedAt: number | null;
-}
-
 // ---------- rendering ----------
 const SHOW_ERROR_COMMAND = 'claudeUsage.showLastError';
 const SHOW_ERROR_LINK = `[Show details](command:${SHOW_ERROR_COMMAND})`;
@@ -480,18 +468,30 @@ function render(): void {
 
   const fetchedAt = sim || !lastFetch ? null : lastFetch;
   if (view)
-    void view.webview.postMessage({ states, error, source, fetchedAt } satisfies ViewMessage);
+    void view.webview.postMessage({
+      design: viewDesign(cfg('view.design')),
+      states,
+      error,
+      source,
+      fetchedAt,
+    } satisfies ViewMessage);
 }
 
-function viewHtml(): string {
+/** The view's page: its styles, and the script that draws each message (src/webview.ts). */
+function viewPage(webview: vscode.Webview): string {
+  const script = webview
+    .asWebviewUri(vscode.Uri.joinPath(ctx.extensionUri, 'dist', 'webview.js'))
+    .toString();
   return /* html */ `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${webview.cspSource};">
 <style>
   body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 6px 4px; }
-  .row { margin-bottom: 14px; }
-  .head { display: flex; justify-content: space-between; margin-bottom: 4px; }
-  .title { font-weight: 600; }
-  .nums { font-variant-numeric: tabular-nums; }
+  .row { margin-bottom: 12px; }
+  .head { display: flex; align-items: baseline; white-space: nowrap; margin-bottom: 4px; }
+  .title { flex: none; font-weight: 600; }
+  /* Takes the room the name and the numbers leave, centered, cut with an ellipsis down to nothing. */
+  .when { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; padding: 0 8px; opacity: .75; font-size: .92em; }
+  .nums { flex: none; font-variant-numeric: tabular-nums; }
   .track { position: relative; height: 12px; border-radius: 3px; background: var(--vscode-editorWidget-border, rgba(128,128,128,.25)); overflow: visible; }
   .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
   .under { background: var(--vscode-foreground); }
@@ -499,40 +499,21 @@ function viewHtml(): string {
   .warn { background: var(--vscode-charts-yellow); }
   .bad  { background: var(--vscode-charts-red); }
   .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--vscode-foreground); }
-  .sub { display: flex; justify-content: space-between; opacity: .75; margin-top: 3px; font-size: .92em; }
   .err { color: var(--vscode-errorForeground); margin-bottom: 10px; }
   .foot { opacity: .6; font-size: .85em; }
+  .compact { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; row-gap: 6px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .line { display: contents; }
+  .ecell { grid-column: 1; padding-right: 8px; color: var(--vscode-errorForeground); }
+  .ecell a { color: inherit; text-decoration: underline; }
+  .label { grid-column: 2; font-weight: 600; }
+  .bar { grid-column: 3; margin: 0 8px; container-type: inline-size; }
+  .pct { grid-column: 4; text-align: right; }
+  .reset { grid-column: 5; padding-left: 8px; text-align: right; opacity: .75; }
+  /* Every bar shares the grid column: under 50 px, all of them hide and the texts keep their columns. */
+  @container (max-width: 49.98px) { .track { display: none; } }
 </style></head><body>
 <div id="root">Loading…</div>
-<script>
-  const vscode = acquireVsCodeApi();
-  document.addEventListener('click', (e) => {
-    if (e.target.id !== 'details') return;
-    e.preventDefault();
-    vscode.postMessage({ command: 'showLastError' });
-  });
-  const fmt = (s) => s == null ? '—' : s >= 86400 ? (s/86400).toFixed(1)+' days'
-    : Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m';
-  window.addEventListener('message', ({ data }) => {
-    const { states, error, fetchedAt } = data;
-    const source = fetchedAt ? 'fetched ' + new Date(fetchedAt).toLocaleTimeString() : data.source;
-    let h = error ? '<div class="err">⚠ ' + error.replace(/</g,'&lt;')
-      + ' <a href="#" id="details">Show details</a></div>' : '';
-    for (const st of states) {
-      if (!st) continue;
-      const name = st.label === '5h' ? '5-hour session' : 'Weekly';
-      const t = st.time == null ? '—' : Math.round(st.time) + '%';
-      const pace = st.time == null ? '' : ((st.used - st.time >= 0 ? '+' : '') + Math.round(st.used - st.time) + ' pts');
-      h += '<div class="row"><div class="head"><span class="title">' + name + '</span>'
-        + '<span class="nums">' + Math.round(st.used) + '% used · ' + t + ' time</span></div>'
-        + '<div class="track"><div class="fill ' + st.level + '" style="width:' + st.used + '%"></div>'
-        + (st.time == null ? '' : '<div class="mark" style="left:' + st.time + '%"></div>') + '</div>'
-        + '<div class="sub"><span>resets in ' + fmt(st.remain) + '</span><span>' + pace + '</span></div></div>';
-    }
-    h += '<div class="foot">Bar = usage · line = elapsed time · ' + source + '</div>';
-    document.getElementById('root').innerHTML = h;
-  });
-</script></body></html>`;
+<script src="${script}"></script></body></html>`;
 }
 
 // ---------- lifecycle ----------
@@ -612,8 +593,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider('claudeUsage.view', {
       resolveWebviewView(v) {
         view = v;
-        v.webview.options = { enableScripts: true };
-        v.webview.html = viewHtml();
+        v.webview.options = {
+          enableScripts: true,
+          localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'dist')],
+        };
+        v.webview.html = viewPage(v.webview);
         v.webview.onDidReceiveMessage((m: { command?: string }) => {
           if (m?.command === 'showLastError') void showLastError();
         });

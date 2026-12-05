@@ -3,7 +3,7 @@
   // native TypeScript support, so tsc never emits.
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "DOM"],
     "module": "Preserve",
     "moduleResolution": "bundler",
     "types": ["node"],

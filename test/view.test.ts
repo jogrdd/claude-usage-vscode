@@ -1,0 +1,231 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { esc, fmtReset, viewDesign, viewHtml } from '../src/view.ts';
+import type { ViewMessage } from '../src/view.ts';
+import type { WindowState } from '../src/usage.ts';
+
+const session: WindowState = {
+  key: 'five_hour',
+  label: '5h',
+  seconds: 5 * 3600,
+  used: 62.4,
+  time: 40.2,
+  remain: 2 * 3600 + 13 * 60 + 20,
+  level: 'warn',
+};
+const weekly: WindowState = {
+  key: 'seven_day',
+  label: '7d',
+  seconds: 7 * 86400,
+  used: 20,
+  time: 55,
+  remain: 354240,
+  level: 'under',
+};
+/** Formats any fetch time as a fixed local time. */
+const localTime = () => '14:32:05';
+
+const msg = (over: Partial<ViewMessage> = {}): ViewMessage => ({
+  design: 'detailed',
+  states: [session, weekly],
+  error: null,
+  source: 'fetched 1 min ago',
+  fetchedAt: 1_700_000_000_000,
+  ...over,
+});
+
+describe('fmtReset', () => {
+  it('shows hours and zero-padded minutes under a day, days with one decimal from a day', () => {
+    assert.equal(fmtReset(2 * 3600 + 5 * 60 + 59), '2h 05m');
+    assert.equal(fmtReset(86399), '23h 59m');
+    assert.equal(fmtReset(86400), '1.0 days');
+    assert.equal(fmtReset(354240), '4.1 days');
+  });
+
+  it('shows a dash when the reset time is unknown', () => {
+    assert.equal(fmtReset(null), '—');
+  });
+});
+
+describe('esc', () => {
+  it('escapes the characters that would break text or a quoted attribute', () => {
+    assert.equal(esc(`a & b <i> "c" 'd'`), `a &amp; b &lt;i&gt; &quot;c&quot; 'd'`);
+  });
+});
+
+describe('detailed view', () => {
+  it('shows each window on two lines: name, reset and numbers, then the bar; then the footer', () => {
+    assert.equal(
+      viewHtml(msg(), localTime),
+      '<div class="row"><div class="head"><span class="title">5-hour session</span>' +
+        '<span class="when">resets in 2h 13m</span>' +
+        '<span class="nums">62% used · 40% time</span></div>' +
+        '<div class="track"><div class="fill warn" style="width:62.4%"></div>' +
+        '<div class="mark" style="left:40.2%"></div></div></div>' +
+        '<div class="row"><div class="head"><span class="title">Weekly</span>' +
+        '<span class="when">resets in 4.1 days</span>' +
+        '<span class="nums">20% used · 55% time</span></div>' +
+        '<div class="track"><div class="fill under" style="width:20%"></div>' +
+        '<div class="mark" style="left:55%"></div></div></div>' +
+        '<div class="foot">Bar = usage · line = elapsed time · fetched 14:32:05</div>',
+    );
+  });
+
+  it('puts the error above the windows, with its details link', () => {
+    const html = viewHtml(msg({ states: [null, weekly], error: 'Not <read>.' }), localTime);
+    assert.ok(
+      html.startsWith(
+        '<div class="err">⚠ Not &lt;read&gt;. <a href="#" id="details">Show details</a></div>' +
+          '<div class="row"><div class="head"><span class="title">Weekly</span>',
+      ),
+    );
+    assert.ok(!html.includes('5-hour session'));
+  });
+
+  it('leaves out the elapsed-time line and shows dashes when the times are unknown', () => {
+    const html = viewHtml(
+      msg({ states: [{ ...session, time: null, remain: null }, null] }),
+      () => '',
+    );
+    assert.ok(html.includes('<span class="nums">62% used · — time</span>'));
+    assert.ok(!html.includes('class="mark"'));
+    assert.ok(html.includes('<span class="when">resets in —</span>'));
+  });
+
+  it('names the data source given by the extension when nothing was fetched', () => {
+    const html = viewHtml(msg({ fetchedAt: null, source: 'simulated data' }), localTime);
+    assert.ok(html.endsWith('line = elapsed time · simulated data</div>'));
+  });
+});
+
+describe('viewDesign', () => {
+  it('selects the compact design only for exactly "compact"', () => {
+    assert.equal(viewDesign('compact'), 'compact');
+    assert.equal(viewDesign('detailed'), 'detailed');
+    assert.equal(viewDesign(undefined), 'detailed');
+    assert.equal(viewDesign('Compact'), 'detailed');
+    assert.equal(viewDesign('foo'), 'detailed');
+  });
+});
+
+describe('before any data', () => {
+  it('shows only "Loading…" in both designs, with no footer', () => {
+    for (const design of ['detailed', 'compact'] as const)
+      assert.equal(viewHtml(msg({ design, states: [null, null] }), localTime), 'Loading…');
+  });
+
+  it('keeps the error and the footer of the detailed design when reading failed', () => {
+    const html = viewHtml(msg({ states: [null, null], error: 'Not read.' }), localTime);
+    assert.ok(html.startsWith('<div class="err">⚠ Not read. '));
+    assert.ok(
+      html.endsWith('<div class="foot">Bar = usage · line = elapsed time · fetched 14:32:05</div>'),
+    );
+  });
+});
+
+describe('compact view', () => {
+  const compact = (over: Partial<ViewMessage> = {}) =>
+    viewHtml(msg({ design: 'compact', ...over }), localTime);
+  /** The opening tag of the line of the window with this label, which carries its tooltip. */
+  const lineTitle = (html: string, label: string) => {
+    const lines = html.split('<div class="line" title="').slice(1);
+    const line = lines.find((l) => l.includes(`<span class="label">${label}</span>`));
+    assert.ok(line, `no ${label} line`);
+    return line.slice(0, line.indexOf('"'));
+  };
+
+  it('shows one line per window: label, colored bar with its elapsed-time line, usage, reset', () => {
+    const html = compact();
+    assert.equal(
+      html.replace(/ title="[^"]*"/g, ''),
+      '<div class="compact">' +
+        '<div class="line"><span class="label">5h</span>' +
+        '<div class="bar"><div class="track"><div class="fill warn" style="width:62.4%"></div>' +
+        '<div class="mark" style="left:40.2%"></div></div></div>' +
+        '<span class="pct">62%</span><span class="reset">2h 13m</span></div>' +
+        '<div class="line"><span class="label">Week</span>' +
+        '<div class="bar"><div class="track"><div class="fill under" style="width:20%"></div>' +
+        '<div class="mark" style="left:55%"></div></div></div>' +
+        '<span class="pct">20%</span><span class="reset">4.1 days</span></div>' +
+        '</div>',
+    );
+    assert.ok(!html.includes('pts'));
+    assert.ok(!html.includes('foot'));
+  });
+
+  it('colors each bar with the same level classes as the detailed design', () => {
+    for (const level of ['under', 'ok', 'warn', 'bad'] as const)
+      assert.ok(
+        compact({ states: [{ ...session, level }, null] }).includes(
+          `<div class="fill ${level}" style="width:62.4%">`,
+        ),
+      );
+  });
+
+  it("puts the window's details, the data source and the legend in the line's tooltip", () => {
+    assert.equal(
+      lineTitle(compact(), 'Week'),
+      'Weekly\nUsage: 20%\nElapsed time: 55%\nResets in 4.1 days\n' +
+        'Bar = usage · line = elapsed time · fetched 14:32:05',
+    );
+    assert.equal(
+      lineTitle(compact({ fetchedAt: null, source: 'preview, 12 s left' }), '5h'),
+      '5-hour session\nUsage: 62%\nElapsed time: 40%\nResets in 2h 13m\n' +
+        'Bar = usage · line = elapsed time · preview, 12 s left',
+    );
+  });
+
+  it('shows no elapsed-time line and a dash when the elapsed time is unknown', () => {
+    const html = compact({ states: [null, { ...weekly, time: null, remain: null }] });
+    assert.ok(!html.includes('class="mark"'));
+    assert.ok(html.includes('<span class="reset">—</span>'));
+    assert.ok(lineTitle(html, 'Week').includes('\nElapsed time: —\nResets in —\n'));
+  });
+
+  it('shows only the weekly line when the 5-hour session is hidden', () => {
+    const html = compact({ states: [null, weekly] });
+    assert.ok(!html.includes('>5h<'));
+    assert.equal(html.split('<div class="line"').length, 2);
+  });
+
+  const error = 'Claude said "no" <again>. Retrying in 1 min 30 s.';
+  const escaped = 'Claude said &quot;no&quot; &lt;again&gt;. Retrying in 1 min 30 s.';
+
+  it('shows an error beside two lines as a column: "⚠ Not read" then the details link', () => {
+    const html = compact({ error });
+    assert.ok(
+      html.startsWith(
+        '<div class="compact">' +
+          `<span class="ecell" style="grid-row:1" title="${escaped}">⚠ Not read</span>` +
+          `<span class="ecell" style="grid-row:2" title="${escaped}">` +
+          '<a href="#" id="details">Details</a></span>' +
+          '<div class="line" title="5-hour session',
+      ),
+    );
+    assert.equal(html.split('<div class="line"').length, 3);
+  });
+
+  it('shows an error beside a single line as "⚠ Details" on that line', () => {
+    const html = compact({ states: [null, weekly], error });
+    assert.ok(
+      html.startsWith(
+        '<div class="compact">' +
+          `<span class="ecell" style="grid-row:1" title="${escaped}">` +
+          '⚠ <a href="#" id="details">Details</a></span>' +
+          '<div class="line" title="Weekly',
+      ),
+    );
+    assert.equal(html.split('class="ecell"').length, 2);
+  });
+
+  it('shows an error before any data alone, on two lines', () => {
+    assert.equal(
+      compact({ states: [null, null], error }),
+      '<div class="compact">' +
+        `<span class="ecell" style="grid-row:1" title="${escaped}">⚠ Not read</span>` +
+        `<span class="ecell" style="grid-row:2" title="${escaped}">` +
+        '<a href="#" id="details">Details</a></span>' +
+        '</div>',
+    );
+  });
+});
