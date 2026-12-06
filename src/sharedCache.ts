@@ -14,6 +14,11 @@ export interface SharedState {
   data: UsageData | null;
   /** When `data` was received; 0 if never. */
   dataAt: number;
+  /**
+   * Whether Claude Code's debug log did not tell if `data` was read when it was received:
+   * `dataAt` is then the latest time it may have been read.
+   */
+  dataUnconfirmed: boolean;
   /** Error of the last request, null if it succeeded. */
   error: string | null;
   /** After a failure, no window makes a scheduled request before this time. */
@@ -36,9 +41,9 @@ export function backoffDelay(count: number, baseMs: number): number {
 
 /**
  * The state after a request made at `attemptAt`, from the state before it and the request's
- * outcome: the usage read, or why there is none. A failure keeps the usage received before and
- * makes every window wait longer after each failure in a row. The time of the usage never moves
- * back: a reading older than the usage shown keeps the time shown.
+ * outcome: the usage read, or why there is none. A failure keeps the usage received before, and
+ * whether it was confirmed, and makes every window wait longer after each failure in a row. The
+ * time of the usage never moves back: a reading older than the usage shown keeps the time shown.
  */
 export function nextState(
   prev: SharedState | null,
@@ -53,6 +58,7 @@ export function nextState(
       attemptAt,
       data: prev?.data ?? null,
       dataAt,
+      dataUnconfirmed: prev?.dataUnconfirmed ?? false,
       error: outcome.error,
       backoffUntil: attemptAt + backoffDelay(failureCount, baseMs),
       failureCount,
@@ -62,6 +68,7 @@ export function nextState(
     attemptAt,
     data: outcome.data,
     dataAt: Math.max(dataAt, outcome.fetchedAt),
+    dataUnconfirmed: !outcome.confirmed,
     error: null,
     backoffUntil: 0,
     failureCount: 0,
@@ -124,6 +131,8 @@ export function fromFile(v: unknown): SharedState | null {
     attemptAt,
     data: (f.data ?? null) as UsageData | null,
     dataAt,
+    // Files written by earlier versions lack it.
+    dataUnconfirmed: f.dataUnconfirmed === true,
     error: typeof f.error === 'string' ? f.error : null,
     backoffUntil,
     // Files written before 0.1.1 lack it.

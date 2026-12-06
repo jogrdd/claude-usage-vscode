@@ -19,6 +19,7 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   attemptAt: NOW,
   data: { five_hour: { utilization: 42, resets_at: null } },
   dataAt: NOW,
+  dataUnconfirmed: false,
   error: null,
   backoffUntil: 0,
   failureCount: 0,
@@ -77,6 +78,7 @@ describe('nextState', () => {
       attemptAt: LATER - 40_000,
       data: usage,
       dataAt: LATER - 37_000,
+      dataUnconfirmed: false,
       error: null,
       backoffUntil: 0,
       failureCount: 0,
@@ -91,6 +93,16 @@ describe('nextState', () => {
     assert.deepEqual(next.data, usage);
   });
 
+  it('marks usage the log could not confirm until a confirmed reading', () => {
+    const unconfirmed = { data: usage, fetchedAt: NOW, confirmed: false };
+    const marked = nextState(state(), unconfirmed, NOW, 2 * MIN);
+    assert.equal(marked.dataUnconfirmed, true);
+    const failed = nextState(marked, { error: 'HTTP 500' }, LATER, 2 * MIN);
+    assert.equal(failed.dataUnconfirmed, true);
+    const confirmed = { data: usage, fetchedAt: LATER + MIN, confirmed: true };
+    assert.equal(nextState(failed, confirmed, LATER + MIN, 2 * MIN).dataUnconfirmed, false);
+  });
+
   it('keeps the usage and its time on failure, and waits longer after each failure in a row', () => {
     const prev = state({ dataAt: NOW - 5 * MIN, failureCount: 1 });
     assert.deepEqual(
@@ -99,6 +111,7 @@ describe('nextState', () => {
         attemptAt: LATER,
         data: prev.data,
         dataAt: NOW - 5 * MIN,
+        dataUnconfirmed: false,
         error: 'Claude Code could not refresh the usage.',
         backoffUntil: LATER + 3 * MIN,
         failureCount: 2,
@@ -123,8 +136,8 @@ describe('SharedCache', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('reads back what it wrote, from another instance, without leaving temporary files', () => {
-    new SharedCache(dir).write(state());
-    assert.deepEqual(new SharedCache(dir).read(), state());
+    new SharedCache(dir).write(state({ dataUnconfirmed: true }));
+    assert.deepEqual(new SharedCache(dir).read(), state({ dataUnconfirmed: true }));
     assert.deepEqual(readdirSync(dir), ['usage-cache.json']);
   });
 
@@ -159,10 +172,11 @@ describe('SharedCache', () => {
     assert.equal(cache.read(), null);
   });
 
-  it('reads a file of an earlier version: epoch ms times, no failureCount', () => {
+  it('reads a file of an earlier version: epoch ms times, no failureCount, no unconfirmed mark', () => {
     const cache = new SharedCache(dir);
     const old: Partial<SharedState> = state();
     delete old.failureCount;
+    delete old.dataUnconfirmed;
     writeFileSync(cache.file, JSON.stringify(old));
     assert.deepEqual(cache.read(), state());
   });

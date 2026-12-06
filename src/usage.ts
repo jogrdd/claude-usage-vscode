@@ -147,6 +147,17 @@ export function fmtAgo(ms: number): string {
   return min < 60 ? `${min} min ago` : `${fmtRemain(min * 60)} ago`;
 }
 
+/**
+ * When the usage was fetched, as the status bar's tooltip shows it; `fetchedAt` is 0 if never.
+ * Unconfirmed, `fetchedAt` is the latest time it may have been read: the age is a lower bound,
+ * "≥ 0 min ago" rather than "just now".
+ */
+export function fetchedSource(fetchedAt: number, unconfirmed: boolean, now = Date.now()): string {
+  if (!fetchedAt) return 'fetched never';
+  if (!unconfirmed) return `fetched ${fmtAgo(now - fetchedAt)}`;
+  return `fetched ≥ ${now - fetchedAt < 60_000 ? '0 min ago' : fmtAgo(now - fetchedAt)}`;
+}
+
 /** Glyphs of a text bar; the time marker takes a different glyph over the usage fill. */
 export interface BarStyle {
   fill: string;

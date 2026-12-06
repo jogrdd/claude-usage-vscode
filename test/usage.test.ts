@@ -8,6 +8,7 @@ import {
   DEFAULT_THRESHOLDS,
   WINDOWS,
   barStyle,
+  fetchedSource,
   fmtAgo,
   fmtRemain,
   fmtWait,
@@ -302,6 +303,23 @@ describe('fmtAgo', () => {
   it('switches to hours, then days', () => {
     assert.equal(fmtAgo(65 * 60_000), '1h05 ago');
     assert.equal(fmtAgo(26 * 3600_000), '1.1 days ago');
+  });
+});
+
+describe('fetchedSource', () => {
+  const AT = Date.parse('2026-12-04T15:18:07Z');
+
+  it('says how long ago the usage was fetched, or never', () => {
+    assert.equal(fetchedSource(AT, false, AT), 'fetched just now');
+    assert.equal(fetchedSource(AT, false, AT + 3 * 60_000), 'fetched 3 min ago');
+    assert.equal(fetchedSource(0, false, AT), 'fetched never');
+  });
+
+  it('gives an unconfirmed age as a lower bound', () => {
+    assert.equal(fetchedSource(AT, true, AT), 'fetched ≥ 0 min ago');
+    assert.equal(fetchedSource(AT, true, AT + 59_999), 'fetched ≥ 0 min ago');
+    assert.equal(fetchedSource(AT, true, AT + 3 * 60_000), 'fetched ≥ 3 min ago');
+    assert.equal(fetchedSource(AT, true, AT + 65 * 60_000), 'fetched ≥ 1h05 ago');
   });
 });
 

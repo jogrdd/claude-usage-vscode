@@ -10,7 +10,7 @@ import {
   DEFAULT_THRESHOLDS,
   WINDOWS,
   barStyle,
-  fmtAgo,
+  fetchedSource,
   fmtRemain,
   fmtWait,
   shownStates,
@@ -60,6 +60,8 @@ let view: vscode.WebviewView | undefined;
 let lastData: UsageData | null = null;
 let lastError: string | null = null;
 let lastFetch = 0;
+/** Whether lastFetch is only the latest time the usage may have been read. */
+let lastUnconfirmed = false;
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
 /** Shared with the other windows; unset only if the extension storage cannot be used. */
@@ -260,6 +262,7 @@ function adopt(state: SharedState): void {
   lastState = state;
   lastData = state.data;
   lastFetch = state.dataAt;
+  lastUnconfirmed = state.dataUnconfirmed;
   lastError = state.error;
 }
 
@@ -456,7 +459,7 @@ function render(): void {
     ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`
     : sim
       ? 'simulated data'
-      : `fetched ${lastFetch ? fmtAgo(Date.now() - lastFetch) : 'never'}`;
+      : fetchedSource(lastFetch, lastUnconfirmed, now);
   const click = sim?.endsAt ? 'end the preview' : sim ? 'restart' : 'refresh';
 
   states.forEach((st, i) => {
@@ -499,6 +502,7 @@ function render(): void {
       error,
       source,
       fetchedAt,
+      fetchedUnconfirmed: lastUnconfirmed,
     } satisfies ViewMessage);
 }
 
