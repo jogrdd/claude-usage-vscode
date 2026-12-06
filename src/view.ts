@@ -22,6 +22,8 @@ export interface ViewMessage {
    * unlike the extension host (UTC in most containers).
    */
   fetchedAt: number | null;
+  /** Whether `fetchedAt` is only the latest time the usage may have been read. */
+  fetchedUnconfirmed: boolean;
 }
 
 /** Text that shows as is in HTML, in content and in attribute values. */
@@ -42,7 +44,9 @@ export function fmtReset(s: number | null): string {
 export function viewHtml(msg: ViewMessage, localTime: (ms: number) => string): string {
   // Before any data, both designs show the same placeholder.
   if (!msg.error && !msg.states.some(Boolean)) return 'Loading…';
-  const source = msg.fetchedAt ? `fetched ${localTime(msg.fetchedAt)}` : msg.source;
+  const source = msg.fetchedAt
+    ? `fetched ${msg.fetchedUnconfirmed ? '≤ ' : ''}${localTime(msg.fetchedAt)}`
+    : msg.source;
   return msg.design === 'compact' ? compactHtml(msg, source) : detailedHtml(msg, source);
 }
 

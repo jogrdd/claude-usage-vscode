@@ -9,6 +9,7 @@ import {
   SharedCache,
   backoffDelay,
   isFresh,
+  nextState,
   toFile,
 } from '../src/sharedCache.ts';
 import type { SharedState } from '../src/sharedCache.ts';
@@ -18,6 +19,7 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   attemptAt: NOW,
   data: { five_hour: { utilization: 42, resets_at: null } },
   dataAt: NOW,
+  dataUnconfirmed: false,
   error: null,
   backoffUntil: 0,
   failureCount: 0,
@@ -64,6 +66,68 @@ describe('backoffDelay', () => {
   });
 });
 
+describe('nextState', () => {
+  const MIN = 60_000;
+  const LATER = NOW + 10 * MIN;
+  const usage = { five_hour: { utilization: 50, resets_at: null } };
+
+  it('adopts the usage read, with the time it was read, and ends a run of failures', () => {
+    const prev = state({ error: 'HTTP 500', failureCount: 2, backoffUntil: LATER + MIN });
+    const reading = { data: usage, fetchedAt: LATER - 37_000, confirmed: true };
+    assert.deepEqual(nextState(prev, reading, LATER - 40_000, 2 * MIN), {
+      attemptAt: LATER - 40_000,
+      data: usage,
+      dataAt: LATER - 37_000,
+      dataUnconfirmed: false,
+      error: null,
+      backoffUntil: 0,
+      failureCount: 0,
+    });
+  });
+
+  it('never moves the time of the usage back', () => {
+    const prev = state({ dataAt: NOW + 10_000 });
+    const reading = { data: usage, fetchedAt: NOW - 10_000, confirmed: true };
+    const next = nextState(prev, reading, NOW, 2 * MIN);
+    assert.equal(next.dataAt, NOW + 10_000);
+    assert.deepEqual(next.data, usage);
+  });
+
+  it('marks usage the log could not confirm until a confirmed reading', () => {
+    const unconfirmed = { data: usage, fetchedAt: NOW, confirmed: false };
+    const marked = nextState(state(), unconfirmed, NOW, 2 * MIN);
+    assert.equal(marked.dataUnconfirmed, true);
+    const failed = nextState(marked, { error: 'HTTP 500' }, LATER, 2 * MIN);
+    assert.equal(failed.dataUnconfirmed, true);
+    const confirmed = { data: usage, fetchedAt: LATER + MIN, confirmed: true };
+    assert.equal(nextState(failed, confirmed, LATER + MIN, 2 * MIN).dataUnconfirmed, false);
+  });
+
+  it('keeps the usage and its time on failure, and waits longer after each failure in a row', () => {
+    const prev = state({ dataAt: NOW - 5 * MIN, failureCount: 1 });
+    assert.deepEqual(
+      nextState(prev, { error: 'Claude Code could not refresh the usage.' }, LATER, 2 * MIN),
+      {
+        attemptAt: LATER,
+        data: prev.data,
+        dataAt: NOW - 5 * MIN,
+        dataUnconfirmed: false,
+        error: 'Claude Code could not refresh the usage.',
+        backoffUntil: LATER + 3 * MIN,
+        failureCount: 2,
+      },
+    );
+  });
+
+  it('has no usage after a first request that fails', () => {
+    const next = nextState(null, { error: 'Claude Code /usage timed out.' }, NOW, 2 * MIN);
+    assert.equal(next.data, null);
+    assert.equal(next.dataAt, 0);
+    assert.equal(next.failureCount, 1);
+    assert.equal(next.backoffUntil, NOW + 2 * MIN);
+  });
+});
+
 describe('SharedCache', () => {
   let dir: string;
   beforeEach(() => {
@@ -72,8 +136,8 @@ describe('SharedCache', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('reads back what it wrote, from another instance, without leaving temporary files', () => {
-    new SharedCache(dir).write(state());
-    assert.deepEqual(new SharedCache(dir).read(), state());
+    new SharedCache(dir).write(state({ dataUnconfirmed: true }));
+    assert.deepEqual(new SharedCache(dir).read(), state({ dataUnconfirmed: true }));
     assert.deepEqual(readdirSync(dir), ['usage-cache.json']);
   });
 
@@ -108,10 +172,11 @@ describe('SharedCache', () => {
     assert.equal(cache.read(), null);
   });
 
-  it('reads a file of an earlier version: epoch ms times, no failureCount', () => {
+  it('reads a file of an earlier version: epoch ms times, no failureCount, no unconfirmed mark', () => {
     const cache = new SharedCache(dir);
     const old: Partial<SharedState> = state();
     delete old.failureCount;
+    delete old.dataUnconfirmed;
     writeFileSync(cache.file, JSON.stringify(old));
     assert.deepEqual(cache.read(), state());
   });
@@ -156,6 +221,18 @@ describe('SharedCache', () => {
     assert.equal(a.tryLock(), true);
     const old = (Date.now() - LOCK_STALE_MS - 1000) / 1000;
     utimesSync(join(dir, 'usage-cache.lock'), old, old);
+    assert.equal(new SharedCache(dir).tryLock(), true);
+  });
+
+  it('clears its state, lock and error report, and keeps the other files of the folder', () => {
+    const cache = new SharedCache(dir);
+    cache.write(state());
+    cache.writeError('failed');
+    assert.equal(cache.tryLock(), true);
+    writeFileSync(join(dir, 'custom-scenario.stdout'), 'kept');
+    cache.clear();
+    assert.deepEqual(readdirSync(dir), ['custom-scenario.stdout']);
+    assert.equal(cache.read(), null);
     assert.equal(new SharedCache(dir).tryLock(), true);
   });
 });

@@ -1,0 +1,374 @@
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseUsageText, readUsage, stderrMessage } from '../src/cliUsage.ts';
+import {
+  CUSTOM_STDERR,
+  CUSTOM_STDOUT,
+  DEFAULT_SETTINGS,
+  answerDelay,
+  changeSettings,
+  customRun,
+  parsePercent,
+  parsePollSeconds,
+  parseResetInput,
+  proxyPollSeconds,
+  readSettings,
+  resetInputText,
+  scenarioRun,
+  settingsFile,
+  simulatedReport,
+  writeSettings,
+} from '../src/testProxy.ts';
+import type { ProxySettings, SimulatedScenario } from '../src/testProxy.ts';
+
+/** A call at 15:18:07.400 UTC, answered a second later. */
+const CALL = Date.parse('2026-12-06T15:18:07.400Z');
+const END = CALL + 1000;
+const MIN = 60_000;
+const settings = (over: Partial<ProxySettings> = {}): ProxySettings => ({
+  ...DEFAULT_SETTINGS,
+  ...over,
+});
+const run = (scenario: SimulatedScenario, over: Partial<ProxySettings> = {}, dir = '/nowhere') =>
+  scenarioRun(scenario, settings(over), CALL, 'UTC', dir);
+const read = (scenario: SimulatedScenario, over: Partial<ProxySettings> = {}) => {
+  const r = run(scenario, over);
+  return readUsage(r.stdout, r.stderr, END);
+};
+const CANNOT_REFRESH = /^Error: Claude Code could not refresh the usage\.$/;
+
+describe('scenarioRun', () => {
+  it('answers a simulated success as usage read just now', () => {
+    const r = run('success');
+    assert.equal(r.code, 0);
+    assert.deepEqual(read('success'), {
+      data: {
+        five_hour: { utilization: 4, resets_at: '2026-12-06T18:18:00.000Z' },
+        seven_day: { utilization: 6, resets_at: '2026-12-10T15:18:00.000Z' },
+      },
+      fetchedAt: END,
+      confirmed: true,
+    });
+  });
+
+  it('times its debug lines at the call', () => {
+    const lines = run('success').stderr.trimEnd().split('\n');
+    assert.ok(lines.length > 0);
+    for (const l of lines) assert.match(l, /^2026-12-06T15:18:07\.400Z \[DEBUG\] /);
+  });
+
+  it('dates a snapshot 37 s before the end of the run', () => {
+    const r = read('snapshot');
+    assert.equal(r.fetchedAt, END - 37_000);
+    assert.equal(r.confirmed, true);
+  });
+
+  it('dates a snapshot without age at the end of the run', () => {
+    const r = read('snapshotNoAge');
+    assert.equal(r.fetchedAt, END);
+    assert.equal(r.confirmed, true);
+  });
+
+  it('fails with the fixed sentence when the endpoint failed or answered without usage', () => {
+    assert.match(run('endpointFailed').stderr, /Failed to load usage data: connect ECONNREFUSED/);
+    assert.throws(() => read('endpointFailed'), CANNOT_REFRESH);
+    assert.throws(() => read('noUsage'), CANNOT_REFRESH);
+  });
+
+  it('reads a silent log as unconfirmed usage', () => {
+    const r = read('silentLog');
+    assert.equal(r.fetchedAt, END);
+    assert.equal(r.confirmed, false);
+  });
+
+  it('exits with code 1 and the unknown option as an old Claude Code does', () => {
+    const r = run('oldClaude');
+    assert.equal(r.code, 1);
+    assert.equal(r.stdout, '');
+    assert.equal(stderrMessage(r.stderr), "error: unknown option '--debug-to-stderr'");
+  });
+
+  it('answers an error result when signed out', () => {
+    assert.throws(
+      () => read('signedOut'),
+      /^Error: Claude Code \/usage failed: Invalid API key · Please run \/login$/,
+    );
+  });
+
+  it('ends as killed by the timeout', () => {
+    const r = run('timedOut');
+    assert.equal(r.signal, 'SIGTERM');
+    assert.equal(r.code, null);
+  });
+
+  it('fails as out of date once a reset set in the past has passed', () => {
+    assert.throws(
+      () => read('success', { sessionReset: CALL - 10 * MIN }),
+      /the 5-hour session's reset time has passed/,
+    );
+  });
+});
+
+describe('simulatedReport', () => {
+  const parsed = (over: Partial<ProxySettings>, zone = 'UTC') =>
+    parseUsageText(simulatedReport(settings(over), CALL, zone), CALL);
+
+  it('prints the usage and resets that were set, cut to the minute', () => {
+    const weekly = Date.parse('2026-12-08T18:00:00Z');
+    assert.deepEqual(parsed({ sessionUsed: 73, weeklyUsed: 100, weeklyReset: weekly }), {
+      five_hour: { utilization: 73, resets_at: '2026-12-06T18:18:00.000Z' },
+      seven_day: { utilization: 100, resets_at: '2026-12-08T18:00:00.000Z' },
+    });
+  });
+
+  it('prints its times as Claude Code does, in the zone given', () => {
+    const report = simulatedReport(
+      settings({ weeklyReset: Date.parse('2026-12-10T22:00:00Z') }),
+      CALL,
+      'Europe/Paris',
+    );
+    assert.match(report, /^Current session: 4% used · resets Dec 6, 7:18pm \(Europe\/Paris\)$/m);
+    assert.match(
+      report,
+      /^Current week \(all models\): 6% used · resets Dec 10, 11pm \(Europe\/Paris\)$/m,
+    );
+  });
+
+  it('prints no session reset for a session that has not started', () => {
+    assert.deepEqual(parsed({ sessionReset: 'none', sessionUsed: 12 }).five_hour, {
+      utilization: 12,
+      resets_at: null,
+    });
+  });
+});
+
+describe('customRun', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'claude-usage-proxy-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const put = (name: string, content: string) => writeFileSync(join(dir, name), content);
+
+  it('prints both files as they are, with exit code 0', () => {
+    put(CUSTOM_STDOUT, '{"a":1}\n\n');
+    put(CUSTOM_STDERR, '  boom \n');
+    assert.deepEqual(customRun(dir), {
+      code: 0,
+      signal: null,
+      stdout: '{"a":1}\n\n',
+      stderr: '  boom \n',
+    });
+  });
+
+  it('reads the files again at each call', () => {
+    put(CUSTOM_STDOUT, 'first');
+    put(CUSTOM_STDERR, '');
+    assert.equal(customRun(dir).stdout, 'first');
+    put(CUSTOM_STDOUT, 'second');
+    assert.equal(customRun(dir).stdout, 'second');
+  });
+
+  it('exits with code 1 when a file is missing, its output empty', () => {
+    put(CUSTOM_STDERR, 'error: boom\n');
+    assert.deepEqual(customRun(dir), {
+      code: 1,
+      signal: null,
+      stdout: '',
+      stderr: 'error: boom\n',
+    });
+    unlinkSync(join(dir, CUSTOM_STDERR));
+    put(CUSTOM_STDOUT, 'report');
+    assert.deepEqual(customRun(dir), { code: 1, signal: null, stdout: 'report', stderr: '' });
+  });
+
+  it('exits with code 1 and no output without either file', () => {
+    assert.deepEqual(customRun(dir), { code: 1, signal: null, stdout: '', stderr: '' });
+  });
+
+  it('is the custom scenario, read from the folder given', () => {
+    put(CUSTOM_STDOUT, 'out');
+    put(CUSTOM_STDERR, 'err');
+    assert.deepEqual(run('custom', {}, dir), customRun(dir));
+  });
+});
+
+describe('changeSettings', () => {
+  const AT_10 = Date.parse('2026-12-06T10:00:00Z');
+  const AT_15 = Date.parse('2026-12-06T15:00:00Z');
+  const change = (from: Partial<ProxySettings>, to: Partial<ProxySettings>) =>
+    changeSettings(settings(from), to, AT_10);
+
+  it('sets the session usage to 0 % when its reset becomes none', () => {
+    assert.deepEqual(
+      change({ sessionUsed: 73 }, { sessionReset: 'none' }),
+      settings({ sessionUsed: 0, sessionReset: 'none' }),
+    );
+  });
+
+  it('starts a session that has not started when its usage is set, its reset 5 hours later', () => {
+    for (const used of [40, 0, null])
+      assert.deepEqual(
+        change({ sessionUsed: 0, sessionReset: 'none' }, { sessionUsed: used }),
+        settings({ sessionUsed: used, sessionReset: AT_15 }),
+        String(used),
+      );
+  });
+
+  it('keeps the other session value otherwise', () => {
+    const reset = Date.parse('2026-12-06T18:00:00Z');
+    assert.deepEqual(
+      change({ sessionUsed: 12, sessionReset: reset }, { sessionUsed: 40 }),
+      settings({ sessionUsed: 40, sessionReset: reset }),
+    );
+    assert.deepEqual(
+      change({ sessionUsed: 12 }, { sessionReset: reset }),
+      settings({ sessionUsed: 12, sessionReset: reset }),
+    );
+    assert.deepEqual(
+      change({ sessionUsed: 0, sessionReset: 'none' }, { weeklyUsed: 30 }),
+      settings({ sessionUsed: 0, sessionReset: 'none', weeklyUsed: 30 }),
+    );
+  });
+});
+
+describe('answerDelay', () => {
+  it('lasts from 0.5 to 1.5 s', () => {
+    assert.equal(answerDelay(0), 500);
+    assert.equal(answerDelay(1), 1500);
+  });
+});
+
+describe('parsePercent', () => {
+  it('reads a whole number from 0 to 100, and empty as the default', () => {
+    assert.deepEqual(parsePercent('73'), { value: 73 });
+    assert.deepEqual(parsePercent(' 0 '), { value: 0 });
+    assert.deepEqual(parsePercent('100'), { value: 100 });
+    assert.deepEqual(parsePercent(''), { value: null });
+  });
+
+  it('refuses anything else', () => {
+    for (const t of ['101', '-1', '4.5', 'abc', '50%']) assert.ok('error' in parsePercent(t), t);
+  });
+});
+
+describe('parsePollSeconds', () => {
+  it('reads whole seconds, 10 or more, and empty as the default', () => {
+    assert.deepEqual(parsePollSeconds(''), { value: null });
+    assert.deepEqual(parsePollSeconds('10'), { value: 10 });
+    assert.deepEqual(parsePollSeconds(' 60 '), { value: 60 });
+  });
+
+  it('refuses anything else', () => {
+    for (const t of ['5', '9', '12.5', 'abc', '-20']) assert.ok('error' in parsePollSeconds(t), t);
+  });
+});
+
+describe('proxyPollSeconds', () => {
+  it('requests every 20 s by default', () => {
+    assert.equal(proxyPollSeconds(settings()), 20);
+  });
+
+  it('requests at the interval set, in every scenario the proxy answers', () => {
+    assert.equal(proxyPollSeconds(settings({ pollSeconds: 60 })), 60);
+    assert.equal(proxyPollSeconds(settings({ scenario: 'endpointFailed', pollSeconds: 60 })), 60);
+    assert.equal(proxyPollSeconds(settings({ scenario: 'custom', pollSeconds: 60 })), 60);
+  });
+
+  it('sets no interval in passthrough', () => {
+    assert.equal(proxyPollSeconds(settings({ scenario: 'passthrough', pollSeconds: 60 })), null);
+  });
+});
+
+describe('parseResetInput', () => {
+  const NOW = Date.parse('2026-12-06T15:00:00Z');
+  const parse = (t: string, allowNone = true, zone = 'UTC') =>
+    parseResetInput(t, NOW, zone, allowNone);
+
+  it('reads an offset from now', () => {
+    assert.deepEqual(parse('+2h10'), { value: NOW + 130 * MIN });
+    assert.deepEqual(parse('+2h10m'), { value: NOW + 130 * MIN });
+    assert.deepEqual(parse('-10m'), { value: NOW - 10 * MIN });
+    assert.deepEqual(parse('+1d'), { value: NOW + 24 * 60 * MIN });
+    assert.deepEqual(parse('+2d3h'), { value: NOW + 51 * 60 * MIN });
+  });
+
+  it('reads a date and time in the zone given', () => {
+    // 18:00 in Paris in winter is 17:00 UTC.
+    assert.deepEqual(parse('2026-12-08 18:00', true, 'Europe/Paris'), {
+      value: Date.parse('2026-12-08T17:00:00Z'),
+    });
+  });
+
+  it('reads none for the session only, and empty as the default', () => {
+    assert.deepEqual(parse('none'), { value: 'none' });
+    assert.ok('error' in parse('none', false));
+    assert.deepEqual(parse(''), { value: null });
+  });
+
+  it('refuses invalid and out-of-range values', () => {
+    for (const t of ['soon', '+10', '+1d10', '+', '2026-13-01 10:00', '2026-02-30 10:00'])
+      assert.ok('error' in parse(t), t);
+    for (const t of ['2026-12-08 24:00', '2026-12-08 10:60', '2026-12-08'])
+      assert.ok('error' in parse(t), t);
+  });
+
+  it('shows a value back as it can be typed again', () => {
+    const at = Date.parse('2026-12-08T17:00:00Z');
+    assert.equal(resetInputText(at, 'Europe/Paris'), '2026-12-08 18:00');
+    assert.deepEqual(parse(resetInputText(at, 'Europe/Paris'), true, 'Europe/Paris'), {
+      value: at,
+    });
+    assert.equal(resetInputText('none', 'UTC'), 'none');
+    assert.equal(resetInputText(null, 'UTC'), '');
+  });
+});
+
+describe('settings', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'claude-usage-proxy-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('reads back what was written, without leaving temporary files', () => {
+    const s = settings({
+      scenario: 'custom',
+      sessionUsed: 73,
+      weeklyUsed: 0,
+      sessionReset: 'none',
+      weeklyReset: Date.parse('2026-12-08T17:00:00Z'),
+      pollSeconds: 60,
+      resetAt: '2026-12-06T15:00:00.000Z',
+    });
+    writeSettings(dir, s);
+    assert.deepEqual(readSettings(dir), s);
+    assert.deepEqual(readdirSync(dir), ['test-proxy.json']);
+  });
+
+  it('reads the defaults from a missing or corrupt file', () => {
+    assert.deepEqual(readSettings(dir), DEFAULT_SETTINGS);
+    writeFileSync(settingsFile(dir), '{"scenario":');
+    assert.deepEqual(readSettings(dir), DEFAULT_SETTINGS);
+  });
+
+  it('reads the default of each invalid setting', () => {
+    writeFileSync(
+      settingsFile(dir),
+      JSON.stringify({
+        scenario: 'unknown',
+        sessionUsed: 101,
+        weeklyUsed: 30,
+        sessionReset: 'soon',
+        weeklyReset: 'none',
+        pollSeconds: 5,
+      }),
+    );
+    assert.deepEqual(readSettings(dir), settings({ weeklyUsed: 30 }));
+    writeFileSync(settingsFile(dir), JSON.stringify({ pollSeconds: 'x' }));
+    assert.deepEqual(readSettings(dir), DEFAULT_SETTINGS);
+  });
+});

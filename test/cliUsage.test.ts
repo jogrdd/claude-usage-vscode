@@ -1,6 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseReset, parseUsageOutput, parseUsageText, resultMessage } from '../src/cliUsage.ts';
+import {
+  USAGE_ARGS,
+  parseReset,
+  parseUsageText,
+  readUsage,
+  resultMessage,
+  stderrMessage,
+} from '../src/cliUsage.ts';
 
 const NOW = Date.parse('2026-12-04T15:00:00Z');
 const iso = (s: string) => new Date(s).toISOString();
@@ -121,30 +128,168 @@ describe('parseReset', () => {
   });
 });
 
-describe('parseUsageOutput', () => {
+/** A debug log as Claude Code 2.1.337 printed it, around the given lines. */
+const log = (...lines: string[]) =>
+  [
+    '2026-12-04T15:18:05.022Z [DEBUG] MDM settings load completed in 1ms',
+    "2026-12-04T15:18:05.225Z [DEBUG] Failed to stat directory /etc/claude-code/.claude/agents: ENOENT: no such file or directory, stat '/etc/claude-code/.claude/agents'",
+    ...lines.map((l) => `2026-12-04T15:18:06.692Z [DEBUG] ${l}`),
+    '2026-12-04T15:18:06.712Z [INFO] Fast mode unavailable: Fast mode requires usage credits',
+  ].join('\n') + '\n';
+
+const FRESH = log('fetchUtilization: 200 after 1 attempt(s)');
+const SUCCESS = output(report('Dec 4, 7:10pm (UTC)', 'Dec 10, 11pm (UTC)'));
+const at = (s: string) => Date.parse(`2026-12-04T${s}Z`);
+
+describe('readUsage', () => {
+  it('asks Claude Code for its debug log', () => {
+    assert.ok(USAGE_ARGS.includes('--debug-to-stderr'));
+  });
+
   it('reads the result message, after any other line', () => {
-    const stdout = `Warning: something\n${output(report('Dec 4, 7:10pm (UTC)', 'Dec 10, 11pm (UTC)'))}\n`;
-    assert.equal(parseUsageOutput(stdout, NOW).five_hour?.utilization, 4);
+    const stdout = `Warning: something\n${SUCCESS}\n`;
+    assert.equal(readUsage(stdout, FRESH, at('15:18:07')).data.five_hour?.utilization, 4);
+  });
+
+  it('dates usage the endpoint answered during the run at the end of the run', () => {
+    assert.deepEqual(readUsage(SUCCESS, FRESH, at('15:18:07')), {
+      data: {
+        five_hour: { utilization: 4, resets_at: iso('2026-12-04T19:10:00Z') },
+        seven_day: { utilization: 6, resets_at: iso('2026-12-10T23:00:00Z') },
+      },
+      fetchedAt: at('15:18:07'),
+      confirmed: true,
+    });
+  });
+
+  it('dates usage from another process back by the age of its snapshot', () => {
+    const r = readUsage(
+      SUCCESS,
+      log('Usage read answered from a snapshot 37s old; endpoint not asked'),
+      at('14:53:01'),
+    );
+    assert.equal(r.fetchedAt, at('14:52:24'));
+    assert.equal(r.confirmed, true);
+  });
+
+  it('dates a snapshot without a readable age at the end of the run', () => {
+    for (const line of [
+      'Usage read answered from a snapshot; endpoint not asked',
+      'Usage read answered from a snapshot about a minute old',
+    ]) {
+      const r = readUsage(SUCCESS, log(line), at('14:53:01'));
+      assert.equal(r.fetchedAt, at('14:53:01'), line);
+      assert.equal(r.confirmed, true, line);
+    }
+  });
+
+  it('marks usage as unconfirmed when the log does not tell where it comes from', () => {
+    for (const stderr of ['', log('Org fast mode: disabled')]) {
+      const r = readUsage(SUCCESS, stderr, at('15:18:07'));
+      assert.equal(r.fetchedAt, at('15:18:07'));
+      assert.equal(r.confirmed, false);
+    }
+  });
+
+  it('matches the log lines on a fragment, whatever words surround it', () => {
+    const r = readUsage(
+      SUCCESS,
+      log('[usage] fetchUtilization: 200 (cached=false) after 2 attempts'),
+      at('15:18:07'),
+    );
+    assert.equal(r.confirmed, true);
+  });
+
+  it('fails with a fixed message when the endpoint failed and the report holds saved usage', () => {
+    assert.throws(
+      () =>
+        readUsage(
+          SUCCESS,
+          log('Failed to load usage data: connect ECONNREFUSED 127.0.0.1:9'),
+          at('15:18:07'),
+        ),
+      (e: Error) => e.message === 'Claude Code could not refresh the usage.',
+    );
+  });
+
+  it('fails when the endpoint answered without usage, even after a success line', () => {
+    assert.throws(
+      () =>
+        readUsage(
+          SUCCESS,
+          log(
+            'fetchUtilization: 200 after 1 attempt(s)',
+            'Usage fetch returned a fieldless or non-object body (in-band error)',
+          ),
+          at('15:18:07'),
+        ),
+      { message: 'Claude Code could not refresh the usage.' },
+    );
+  });
+
+  it('fails when a window reset more than 2 minutes before the end of the run', () => {
+    const ended = at('15:10:00');
+    assert.throws(
+      () => readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 10, 11pm (UTC)')), FRESH, ended),
+      {
+        message: "Claude Code's usage is out of date: the 5-hour session's reset time has passed.",
+      },
+    );
+    assert.throws(
+      () => readUsage(output(report('Dec 4, 7:10pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, ended),
+      { message: "Claude Code's usage is out of date: the weekly limit's reset time has passed." },
+    );
+    assert.throws(
+      () => readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, ended),
+      /the 5-hour session's reset time has passed/,
+    );
+  });
+
+  it('adopts a window that reset 1 minute before the end of the run', () => {
+    const stdout = output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)'));
+    assert.equal(readUsage(stdout, FRESH, at('15:01:00')).data.five_hour?.utilization, 4);
   });
 
   it('reports output that is not JSON', () => {
     assert.throws(
-      () => parseUsageOutput('\nError: not logged in\n', NOW),
+      () => readUsage('\nError: not logged in\n', FRESH, NOW),
       /^Error: Unexpected output from Claude Code: Error: not logged in$/,
     );
-    assert.throws(() => parseUsageOutput('', NOW), /Unexpected output from Claude Code: \(empty\)/);
+    assert.throws(() => readUsage('', FRESH, NOW), /Unexpected output from Claude Code: \(empty\)/);
   });
 
-  it('reports a failed result', () => {
+  it('reports a failed result, whatever the log says', () => {
+    const failed = log('Failed to load usage data: HTTP 401');
     assert.throws(
       () =>
-        parseUsageOutput(output('Invalid API key · Please run /login', { is_error: true }), NOW),
+        readUsage(output('Invalid API key · Please run /login', { is_error: true }), failed, NOW),
       /^Error: Claude Code \/usage failed: Invalid API key · Please run \/login$/,
     );
     assert.throws(
-      () => parseUsageOutput(output('', { subtype: 'error_during_execution' }), NOW),
+      () => readUsage(output('', { subtype: 'error_during_execution' }), FRESH, NOW),
       /Claude Code \/usage failed: error_during_execution/,
     );
+  });
+
+  it('reports a report without plan usage', () => {
+    assert.throws(
+      () => readUsage(output('/usage is only available for subscription plans.'), FRESH, NOW),
+      {
+        message:
+          "No plan usage in Claude Code's /usage: /usage is only available for subscription plans.",
+      },
+    );
+  });
+});
+
+describe('stderrMessage', () => {
+  it('skips the debug log', () => {
+    assert.equal(
+      stderrMessage(log('Failed to load usage data') + "error: unknown option '--foo'\n"),
+      "error: unknown option '--foo'",
+    );
+    assert.equal(stderrMessage(FRESH), '');
+    assert.equal(stderrMessage(''), '');
   });
 });
 

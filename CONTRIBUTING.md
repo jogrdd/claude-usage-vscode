@@ -10,7 +10,7 @@ Without the container: Node 24 (see `.nvmrc`), then `npm ci`.
 
 Press **F5** (_Run Extension_). It starts the watch build (esbuild + `tsc --watch`) and opens an Extension Development Host window with the extension loaded. After a code change, run **Developer: Reload Window** in that window.
 
-To check the colors and the reset without waiting hours, choose **Run Extension (simulated usage)** in the Run and Debug view, then F5. The extension makes no request and shows fake data with accelerated time: the 5-hour window runs from reset to reset in 30 s and the weekly one in 60 s, going through white, green, yellow and red. After its first reset, the 5-hour window stays unstarted (0%, no reset time) for 10 s, to check **Hide Unstarted Session**. Once the weekly window has reset, reading the usage fails for as long as a 5-hour window lasts: the error shows with its countdown to the retry and its **Show details** link, which opens an example of the error report. Then a new cycle starts. A beaker icon in the status bar marks this mode; click the status bar to restart both windows from reset, which also ends a failure. Change the duration with `CLAUDE_USAGE_SIMULATE` in [`.vscode/launch.json`](.vscode/launch.json). The simulated curve is `SIM_CURVE` in [`src/usage.ts`](src/usage.ts). The variable has no effect in an installed extension. Users get the same simulation for one cycle, without the failure, through **Claude Usage: Preview colors**.
+To check the colors and the reset without waiting hours, run **Claude Usage: Preview colors**: every window runs from reset to reset through white, green, yellow and red. The simulated curve is `SIM_CURVE` in [`src/usage.ts`](src/usage.ts).
 
 | Script              | What it does                                                                               |
 | ------------------- | ------------------------------------------------------------------------------------------ |
@@ -23,11 +23,36 @@ To check the colors and the reset without waiting hours, choose **Run Extension 
 | `npm run check`     | Everything CI checks: typecheck, lint, format, tests                                       |
 | `npm run package`   | Build in production mode and write the `.vsix`                                             |
 
-Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), the days of the week and their time zone in [`src/weekDays.ts`](src/weekDays.ts), and the content of the Claude Usage view in [`src/view.ts`](src/view.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
+Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), the days of the week and their time zone in [`src/weekDays.ts`](src/weekDays.ts), the content of the Claude Usage view in [`src/view.ts`](src/view.ts), and the answers of the test proxy (below) in [`src/testProxy.ts`](src/testProxy.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
 
 The list of the **Time Zone** setting is a snapshot of the tz database in `package.json`. To refresh it, run `node scripts/time-zones.mjs`: it reads `/usr/share/zoneinfo/zone1970.tab` (present in the dev container), or the `zone1970.tab` whose path you give it, and keeps every zone under its current name, plus `UTC`.
 
 To try a packaged build in your own VS Code: `code --install-extension claude-usage-hpee5o-<version>.vsix`.
+
+### Test proxy
+
+In the Extension Development Host, the extension does not run `claude`: a test proxy answers each `/usage` request, 0.5 to 1.5 s later, with the scenario chosen through **Claude Usage (test proxy): Choose scenario**. Everything after the run is the code that runs in use. A beaker icon in the status bar marks this mode, and the tooltip names the scenario. Choosing a scenario makes no request: click the status bar to make one. Except in passthrough, usage is requested every 20 s; **Set poll interval** changes it (whole seconds, 10 or more; empty for 20 s). Passthrough requests it at the `claudeUsage.pollSeconds` setting, as in use.
+
+| Scenario             | What the proxy answers                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| Simulated success    | The simulated report, with a debug log saying the usage endpoint answered (the default)      |
+| Passthrough          | What the real `claude` answers                                                               |
+| Snapshot             | The report, read by another Claude Code process 37 s before                                  |
+| Snapshot without age | The report, read by another Claude Code process, without its age                             |
+| Endpoint failed      | The report, with a log saying the endpoint could not be reached: a failure                   |
+| Answer without usage | The report, with a log saying the endpoint answered without usage: a failure                 |
+| Silent log           | The report, with a log that says neither: unconfirmed usage (`fetched ≤`)                    |
+| Old Claude Code      | Exit code 1: `error: unknown option '--debug-to-stderr'`                                     |
+| Signed out           | An error result: `Invalid API key · Please run /login`                                       |
+| Timed out            | Killed by the timeout                                                                        |
+| Not found            | The failure of a missing `claude`                                                            |
+| Custom               | `custom-scenario.stdout` and `custom-scenario.stderr`, read at each call (see below), code 0 |
+
+The simulated report shows 4 % for the 5-hour session and 6 % for the week, with resets 3 hours and 4 days after each call. **Set session usage** and **Set weekly usage** take a % from 0 to 100. **Set session reset** and **Set weekly reset** take a date and time in your time zone (`2026-12-08 18:00`) or an offset from now (`+2h10`, `-10m`), kept as that time once it has passed; `none` gives a session that has not started: no reset, and its usage becomes 0 %; setting its usage then starts it, with a reset 5 hours later. Empty restores the default.
+
+The development host keeps its shared state, the proxy's settings and the custom files in a folder of its own, `development` in the extension's global storage, for example `~/.config/Code/User/globalStorage/jogrdd.claude-usage-hpee5o/development` on Linux, or `~/.vscode-server/data/User/globalStorage/jogrdd.claude-usage-hpee5o/development` in the dev container. The **Custom** line of the scenario list shows its path. The custom scenario prints each file as it is; with one of them missing, it exits with code 1 and that output is empty.
+
+**Reset testing environment** deletes the files the extension writes in that folder (not the custom files), restores the proxy's defaults, and starts every development host window over.
 
 ## CI
 

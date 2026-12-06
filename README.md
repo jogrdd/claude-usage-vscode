@@ -50,15 +50,21 @@ the two lines about the session and the week. It never reads your Claude login a
 itself. `/usage` sends nothing to the model and costs no usage; the extension runs it without your hooks or MCP
 servers, and without adding a session to your history.
 
+When it cannot reach its servers, Claude Code still answers, with the last usage it saved. The extension also asks for
+its debug log, which tells fresh numbers from saved ones: saved numbers count as a failed refresh, and the usage shown
+keeps its time. Numbers another Claude Code read a few seconds earlier show the time they were read. When the log does
+not say, the time reads `fetched ≤ 15:18:07` in the view and `fetched ≥ 3 min ago` on hover.
+
 - **Requirements**: Claude Code signed in with a Claude plan (Pro, Max…). An API key login has no plan limits to show.
+  A Claude Code too old to print its debug log (`--debug-to-stderr`) shows an error; tested with 2.1.337.
 - **Which `claude`**: the one that comes with the Claude Code extension, else `claude` on the PATH. Set
   `claudePath` to use another one.
 - **How often**: every `pollSeconds` (default 120 s), once for all open VS Code windows that use the same Claude login.
   They share the result through `claude-usage-hpee5o/` in Claude Code's config folder (`~/.claude`, or
   `$CLAUDE_CONFIG_DIR`). Dev containers that mount the same Claude config volume share it too.
 
-The report is meant to be read by people, not programs: a new Claude Code version may word it differently. The extension
-then shows an error until it is updated.
+The report and the debug log are meant to be read by people, not programs: a new Claude Code version may word them
+differently. The extension then shows an error, or `fetched ≤`, until it is updated.
 
 ## Compatibility
 

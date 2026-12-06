@@ -36,6 +36,7 @@ const msg = (over: Partial<ViewMessage> = {}): ViewMessage => ({
   error: null,
   source: 'fetched 1 min ago',
   fetchedAt: 1_700_000_000_000,
+  fetchedUnconfirmed: false,
   ...over,
 });
 
@@ -100,6 +101,11 @@ describe('detailed view', () => {
   it('names the data source given by the extension when nothing was fetched', () => {
     const html = viewHtml(msg({ fetchedAt: null, source: 'simulated data' }), localTime);
     assert.ok(html.endsWith('line = elapsed time · simulated data</div>'));
+  });
+
+  it('shows an unconfirmed fetch time as an upper bound', () => {
+    const html = viewHtml(msg({ fetchedUnconfirmed: true }), localTime);
+    assert.ok(html.endsWith('line = elapsed time · fetched ≤ 14:32:05</div>'));
   });
 });
 
@@ -177,6 +183,12 @@ describe('compact view', () => {
       lineTitle(compact({ fetchedAt: null, source: 'preview, 12 s left' }), '5h'),
       '5-hour session\nUsage: 62%\nElapsed time: 40%\nResets in 2h 13m\n' +
         'Bar = usage · line = elapsed time · preview, 12 s left',
+    );
+  });
+
+  it("shows an unconfirmed fetch time as an upper bound in the line's tooltip", () => {
+    assert.ok(
+      lineTitle(compact({ fetchedUnconfirmed: true }), 'Week').endsWith('· fetched ≤ 14:32:05'),
     );
   });
 

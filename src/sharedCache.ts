@@ -3,6 +3,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import type { Reading } from './cliUsage';
 import type { UsageData } from './usage';
 
 /** The outcome of the last request, as every window shows it. */
@@ -13,6 +14,11 @@ export interface SharedState {
   data: UsageData | null;
   /** When `data` was received; 0 if never. */
   dataAt: number;
+  /**
+   * Whether Claude Code's debug log did not tell if `data` was read when it was received:
+   * `dataAt` is then the latest time it may have been read.
+   */
+  dataUnconfirmed: boolean;
   /** Error of the last request, null if it succeeded. */
   error: string | null;
   /** After a failure, no window makes a scheduled request before this time. */
@@ -31,6 +37,62 @@ export const BACKOFF_MAX_MS = 60 * 60_000;
  */
 export function backoffDelay(count: number, baseMs: number): number {
   return Math.min(baseMs * BACKOFF_FACTOR ** Math.max(0, count - 1), BACKOFF_MAX_MS);
+}
+
+/**
+ * The state after a request made at `attemptAt`, from the state before it and the request's
+ * outcome: the usage read, or why there is none. A failure keeps the usage received before, and
+ * whether it was confirmed, and makes every window wait longer after each failure in a row. The
+ * time of the usage never moves back: a reading older than the usage shown keeps the time shown.
+ */
+export function nextState(
+  prev: SharedState | null,
+  outcome: Reading | { error: string },
+  attemptAt: number,
+  baseMs: number,
+): SharedState {
+  const dataAt = prev?.dataAt ?? 0;
+  if ('error' in outcome) {
+    const failureCount = (prev?.failureCount ?? 0) + 1;
+    return {
+      attemptAt,
+      data: prev?.data ?? null,
+      dataAt,
+      dataUnconfirmed: prev?.dataUnconfirmed ?? false,
+      error: outcome.error,
+      backoffUntil: attemptAt + backoffDelay(failureCount, baseMs),
+      failureCount,
+    };
+  }
+  return {
+    attemptAt,
+    data: outcome.data,
+    dataAt: Math.max(dataAt, outcome.fetchedAt),
+    dataUnconfirmed: !outcome.confirmed,
+    error: null,
+    backoffUntil: 0,
+    failureCount: 0,
+  };
+}
+
+/**
+ * Writes through a temporary file, so that no window ever reads half a file, creating the folder
+ * if needed. Fails quietly.
+ */
+export function writeAtomic(file: string, content: string): void {
+  // Random, not the pid: windows in different containers can have the same pid.
+  const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, content);
+    fs.renameSync(tmp, file);
+  } catch {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* nothing to clean up */
+    }
+  }
 }
 
 /** A lock older than this was left by a window that closed during its request. */
@@ -89,6 +151,8 @@ export function fromFile(v: unknown): SharedState | null {
     attemptAt,
     data: (f.data ?? null) as UsageData | null,
     dataAt,
+    // Files written by earlier versions lack it.
+    dataUnconfirmed: f.dataUnconfirmed === true,
     error: typeof f.error === 'string' ? f.error : null,
     backoffUntil,
     // Files written before 0.1.1 lack it.
@@ -127,27 +191,22 @@ export class SharedCache {
   }
 
   write(state: SharedState): void {
-    this.writeAtomic(this.file, JSON.stringify(toFile(state), null, 2));
+    writeAtomic(this.file, JSON.stringify(toFile(state), null, 2));
   }
 
   writeError(text: string): void {
-    this.writeAtomic(this.errorFile, text);
+    writeAtomic(this.errorFile, text);
   }
 
-  /** Writes through a temporary file, so that no window ever reads half a file. */
-  private writeAtomic(file: string, content: string): void {
-    // Random, not the pid: windows in different containers can have the same pid.
-    const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    try {
-      fs.writeFileSync(tmp, content);
-      fs.renameSync(tmp, file);
-    } catch {
+  /** Deletes the state, the lock and the error report, and nothing else in the folder. */
+  clear(): void {
+    for (const file of [this.file, this.lock, this.errorFile])
       try {
-        fs.unlinkSync(tmp);
+        fs.unlinkSync(file);
       } catch {
-        /* nothing to clean up */
+        /* already gone */
       }
-    }
+    this.held = false;
   }
 
   /**

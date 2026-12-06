@@ -8,6 +8,7 @@ import {
   DEFAULT_THRESHOLDS,
   WINDOWS,
   barStyle,
+  fetchedSource,
   fmtAgo,
   fmtRemain,
   fmtWait,
@@ -305,6 +306,23 @@ describe('fmtAgo', () => {
   });
 });
 
+describe('fetchedSource', () => {
+  const AT = Date.parse('2026-12-04T15:18:07Z');
+
+  it('says how long ago the usage was fetched, or never', () => {
+    assert.equal(fetchedSource(AT, false, AT), 'fetched just now');
+    assert.equal(fetchedSource(AT, false, AT + 3 * 60_000), 'fetched 3 min ago');
+    assert.equal(fetchedSource(0, false, AT), 'fetched never');
+  });
+
+  it('gives an unconfirmed age as a lower bound', () => {
+    assert.equal(fetchedSource(AT, true, AT), 'fetched ≥ 0 min ago');
+    assert.equal(fetchedSource(AT, true, AT + 59_999), 'fetched ≥ 0 min ago');
+    assert.equal(fetchedSource(AT, true, AT + 3 * 60_000), 'fetched ≥ 3 min ago');
+    assert.equal(fetchedSource(AT, true, AT + 65 * 60_000), 'fetched ≥ 1h05 ago');
+  });
+});
+
 describe('fmtWait', () => {
   it('rounds up to the minute, with at least one', () => {
     assert.equal(fmtWait(1000), '1 min');
@@ -405,7 +423,6 @@ describe('statusText', () => {
 describe('simulationStep', () => {
   const PERIOD = 60_000;
   const CYCLE = PERIOD * WINDOWS.length;
-  const FAIL = 30_000;
   /** A window of a step, evaluated at its simulated time. */
   const stateOf = (w: WindowDef, step: SimulationStep) =>
     windowState(w, step.data, undefined, CAL, step.clock[w.key]);
@@ -418,7 +435,7 @@ describe('simulationStep', () => {
     });
 
   it('starts both windows at reset', () => {
-    const step = simulationStep(0, PERIOD, 0, 0, NOW);
+    const step = simulationStep(0, PERIOD, NOW);
     const five = stateOf(FIVE_HOUR, step);
     const week = stateOf(SEVEN_DAY, step);
     assert.ok(five && week);
@@ -430,17 +447,17 @@ describe('simulationStep', () => {
   });
 
   it('runs the weekly window at half speed and wraps around', () => {
-    const half = simulationStep(PERIOD / 2, PERIOD, 0, 0, NOW);
+    const half = simulationStep(PERIOD / 2, PERIOD, NOW);
     assert.equal(stateOf(FIVE_HOUR, half)?.time, 50);
     assert.equal(stateOf(SEVEN_DAY, half)?.time, 25);
-    const next = simulationStep(PERIOD * 2 + PERIOD / 2, PERIOD, 0, 0, NOW);
+    const next = simulationStep(PERIOD * 2 + PERIOD / 2, PERIOD, NOW);
     assert.equal(stateOf(FIVE_HOUR, next)?.time, 50);
     assert.equal(stateOf(SEVEN_DAY, next)?.time, 25);
   });
 
   it('keeps the reset time of each window fixed from the start of the simulation', () => {
     const steps = [0, PERIOD / 3, PERIOD * 1.5, CYCLE - 1].map((t) =>
-      simulationStep(t, PERIOD, 0, 0, NOW),
+      simulationStep(t, PERIOD, NOW),
     );
     for (const w of [FIVE_HOUR, SEVEN_DAY])
       for (const step of steps)
@@ -449,7 +466,7 @@ describe('simulationStep', () => {
 
   it('shows the time until reset of the simulated window', () => {
     // A third of the 5-hour window and a sixth of the weekly one.
-    const step = simulationStep(PERIOD / 3, PERIOD, 0, 0, NOW);
+    const step = simulationStep(PERIOD / 3, PERIOD, NOW);
     assert.equal(Math.round(stateOf(FIVE_HOUR, step)?.remain ?? -1), (FIVE_HOUR.seconds * 2) / 3);
     assert.equal(Math.round(stateOf(SEVEN_DAY, step)?.remain ?? -1), (SEVEN_DAY.seconds * 5) / 6);
   });
@@ -457,19 +474,15 @@ describe('simulationStep', () => {
   it('goes through every level over one 5-hour window with the default thresholds', () => {
     const seen = new Set<string>();
     for (let ms = 0; ms < PERIOD; ms += 500) {
-      const st = stateOf(FIVE_HOUR, simulationStep(ms, PERIOD, 0, 0, NOW));
+      const st = stateOf(FIVE_HOUR, simulationStep(ms, PERIOD, NOW));
       assert.ok(st);
       seen.add(st.level);
     }
     assert.deepEqual([...seen].sort(), ['bad', 'ok', 'under', 'warn']);
   });
 
-  it('runs a normal cycle first', () => {
-    const at = (t: number) => {
-      const step = simulationStep(t, PERIOD, FAIL, 0, NOW);
-      assert.equal(step.retryInMs, null);
-      return shown(step);
-    };
+  it('runs the 5-hour window twice while the weekly one runs once', () => {
+    const at = (t: number) => shown(simulationStep(t, PERIOD, NOW));
     assert.deepEqual(at(0), [
       { used: 0, time: 0 },
       { used: 0, time: 0 },
@@ -488,118 +501,5 @@ describe('simulationStep', () => {
       { used: 100, time: 100 },
       { used: 100, time: 100 },
     ]);
-  });
-
-  it('then fails, keeping the last usage, until the retry', () => {
-    const last = simulationStep(CYCLE - 1, PERIOD, FAIL, 0, NOW);
-    const start = simulationStep(CYCLE, PERIOD, FAIL, 0, NOW);
-    const end = simulationStep(CYCLE + FAIL - 1, PERIOD, FAIL, 0, NOW);
-    assert.equal(start.retryInMs, FAIL);
-    assert.equal(end.retryInMs, 1);
-    for (const step of [start, end]) {
-      assert.deepEqual(step.data, last.data);
-      assert.deepEqual(step.clock, last.clock);
-      assert.deepEqual(shown(step), [
-        { used: 100, time: 100 },
-        { used: 100, time: 100 },
-      ]);
-    }
-  });
-
-  it('starts a new cycle with the retry', () => {
-    assert.deepEqual(
-      simulationStep(CYCLE + FAIL + PERIOD / 4, PERIOD, FAIL, 0, NOW),
-      simulationStep(PERIOD / 4, PERIOD, FAIL, 0, NOW),
-    );
-  });
-
-  it('never fails without a failure time, as in the preview', () => {
-    for (const t of [CYCLE - 1, CYCLE, CYCLE * 3 + 5])
-      assert.equal(simulationStep(t, PERIOD, 0, 0, NOW).retryInMs, null);
-  });
-
-  describe('with a 5-hour window that stays unstarted after its reset', () => {
-    const P = 30_000;
-    const F = 30_000;
-    const GAP = 10_000;
-    const step = (t: number, gap = GAP) => simulationStep(t, P, F, gap, NOW);
-    const five = (t: number, gap = GAP) => stateOf(FIVE_HOUR, step(t, gap));
-    const UNSTARTED = { utilization: 0, resets_at: null };
-
-    it('runs the first 5-hour session from the start of the loop', () => {
-      assert.deepEqual(five(0), {
-        ...FIVE_HOUR,
-        used: 0,
-        time: 0,
-        remain: FIVE_HOUR.seconds,
-        level: 'under',
-        days: null,
-      });
-      const half = five(15_000);
-      assert.equal(half?.time, 50);
-      assert.equal(half?.used, 90);
-      const end = five(29_999);
-      assert.ok(end && end.remain != null && end.remain < 1);
-      assert.ok(end.used > 99.9);
-    });
-
-    it('then shows the 5-hour session unstarted for the gap', () => {
-      assert.deepEqual(step(30_000).data.five_hour, UNSTARTED);
-      assert.deepEqual(step(39_999).data.five_hour, UNSTARTED);
-    });
-
-    it('starts the second 5-hour session once the gap is over', () => {
-      assert.deepEqual(five(40_000), {
-        ...FIVE_HOUR,
-        used: 0,
-        time: 0,
-        remain: FIVE_HOUR.seconds,
-        level: 'under',
-        days: null,
-      });
-      assert.equal(five(55_000)?.time, 50);
-    });
-
-    it('keeps the 5-hour usage reached at the end of the loop during the failure', () => {
-      for (const t of [60_000, 89_999]) {
-        const s = step(t);
-        assert.ok(s.retryInMs != null);
-        const st = stateOf(FIVE_HOUR, s);
-        // 20 s into a 30 s session: two thirds of the window, on the flat part of the curve.
-        assert.equal(st?.used, 90);
-        assert.equal(Math.round(st?.time ?? -1), 67);
-      }
-    });
-
-    it('leaves the weekly window as it is without the gap', () => {
-      const week = (t: number) => {
-        const st = stateOf(SEVEN_DAY, step(t));
-        assert.ok(st && st.time != null);
-        return { used: Math.round(st.used), time: Math.round(st.time) };
-      };
-      assert.deepEqual(week(0), { used: 0, time: 0 });
-      // A quarter of the way, between the curve points (20 %, 10 %) and (35 %, 48 %).
-      assert.deepEqual(week(15_000), { used: 23, time: 25 });
-      assert.deepEqual(week(30_000), { used: 90, time: 50 });
-      assert.deepEqual(week(35_000), { used: 90, time: 58 });
-      assert.deepEqual(week(45_000), { used: 90, time: 75 });
-      for (const t of [59_999, 60_000, 89_999]) assert.deepEqual(week(t), { used: 100, time: 100 });
-    });
-
-    it('restarts the 5-hour session at once in the next loop', () => {
-      assert.deepEqual(five(90_000), {
-        ...FIVE_HOUR,
-        used: 0,
-        time: 0,
-        remain: FIVE_HOUR.seconds,
-        level: 'under',
-        days: null,
-      });
-    });
-
-    it('stays unstarted until the failure when the gap is as long as a session', () => {
-      for (const t of [30_000, 59_999, 60_000, 89_999])
-        assert.deepEqual(step(t, P).data.five_hour, UNSTARTED);
-    });
   });
 });

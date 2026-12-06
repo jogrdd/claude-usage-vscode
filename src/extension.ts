@@ -10,7 +10,7 @@ import {
   DEFAULT_THRESHOLDS,
   WINDOWS,
   barStyle,
-  fmtAgo,
+  fetchedSource,
   fmtRemain,
   fmtWait,
   shownStates,
@@ -20,9 +20,21 @@ import {
   windowState,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData } from './usage';
-import { SharedCache, backoffDelay, isFresh } from './sharedCache';
+import { SharedCache, isFresh, nextState } from './sharedCache';
 import type { SharedState } from './sharedCache';
-import { USAGE_ARGS, parseUsageOutput, resultMessage } from './cliUsage';
+import { USAGE_ARGS, readUsage, resultMessage, stderrMessage } from './cliUsage';
+import type { ClaudeRun, Reading } from './cliUsage';
+import {
+  DEFAULT_SETTINGS,
+  answerDelay,
+  proxyPollSeconds,
+  readSettings,
+  scenarioLabel,
+  scenarioRun,
+  settingsFile,
+  writeSettings,
+} from './testProxy';
+import { registerTestProxyCommands } from './testProxyCommands';
 import { viewDesign } from './view';
 import type { ViewMessage } from './view';
 import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
@@ -40,11 +52,8 @@ const CHECK_MS = 10_000;
  * windows that open together then make a single request.
  */
 const FORCED_MIN_AGE_MS = 15_000;
-/** Set by the "Run Extension (simulated usage)" launch config: seconds per simulated window. */
-const SIM_ENV = 'CLAUDE_USAGE_SIMULATE';
-const SIM_TICK_MS = 1000;
-/** How long the development simulation shows an unstarted 5-hour session, whatever the period. */
-const SIM_UNSTARTED_MS = 10_000;
+/** How often the preview redraws, as its usage moves. */
+const PREVIEW_TICK_MS = 1000;
 /** Seconds per 5-hour window in the preview; the weekly window takes twice as long. */
 const PREVIEW_PERIOD_MS = 30_000;
 /**
@@ -59,6 +68,8 @@ let view: vscode.WebviewView | undefined;
 let lastData: UsageData | null = null;
 let lastError: string | null = null;
 let lastFetch = 0;
+/** Whether lastFetch is only the latest time the usage may have been read. */
+let lastUnconfirmed = false;
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
 /** Shared with the other windows; unset only if the extension storage cannot be used. */
@@ -67,31 +78,24 @@ let shared: SharedCache | undefined;
 let unwatch: (() => void) | undefined;
 /** Last state this window wrote or read, used when the shared file is missing. */
 let lastState: SharedState | null = null;
-/**
- * Fake data shown instead of the real usage: a preview (claudeUsage.preview), which ends by
- * itself, or the endless simulation of the development host (CLAUDE_USAGE_SIMULATE).
- */
-interface Simulation {
+/** Fake data shown instead of the real usage (claudeUsage.preview), until it ends by itself. */
+interface Preview {
   start: number;
-  periodMs: number;
-  /**
-   * Development simulation only: after each cycle, reading the usage fails for this long, to
-   * show the error. 0 in a preview, which never fails.
-   */
-  failMs: number;
-  /**
-   * Development simulation only: after its reset within a cycle, the 5-hour window stays
-   * unstarted for this long, to show a session that has not started. 0 in a preview.
-   */
-  unstartedMs: number;
-  /** Preview only: when it ends and the real usage comes back. */
-  endsAt?: number;
+  /** When it ends and the real usage comes back. */
+  endsAt: number;
 }
-let sim: Simulation | undefined;
-/** The development simulation, kept apart so that a preview cannot end it. */
-let devSim: Simulation | undefined;
+let preview: Preview | undefined;
 /** Bar style shown while the user browses the styles, before they pick one. */
 let barStyleTrial: string | undefined;
+/**
+ * In the Extension Development Host, every /usage call goes to the test proxy, which answers
+ * with the scenario chosen through its commands (src/testProxy.ts) instead of running `claude`.
+ */
+let proxyOn = false;
+/** Runs `claude -p /usage`, or asks the test proxy; chosen at activation. */
+let runUsage: (bin: string) => Promise<ClaudeRun> = runClaudeUsage;
+/** The last reset of the testing environment this window started over from. */
+let knownResetAt: string | null = null;
 
 // ---------- helpers ----------
 const cfg = <T>(k: string): T | undefined =>
@@ -118,12 +122,8 @@ function claudeBinary(): string {
   return 'claude';
 }
 
-/** What `claude -p /usage` printed, and how it ended. */
-interface ClaudeRun {
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
+function notFoundMessage(bin: string): string {
+  return `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`;
 }
 
 /** Runs `claude -p /usage`; rejects only if it cannot be started. */
@@ -143,42 +143,48 @@ function runClaudeUsage(bin: string): Promise<ClaudeRun> {
     child.on('error', (e: NodeJS.ErrnoException) =>
       reject(
         new Error(
-          e.code === 'ENOENT'
-            ? `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`
-            : `Cannot run Claude Code: ${e.message}`,
+          e.code === 'ENOENT' ? notFoundMessage(bin) : `Cannot run Claude Code: ${e.message}`,
         ),
       ),
     );
-    child.on('close', (code, signal) => resolve({ code, signal, stdout: out, stderr: err }));
+    child.on('close', (code, signal) =>
+      resolve({ code, signal, stdout: out, stderr: err, endedAt: Date.now() }),
+    );
   });
 }
 
-/** What the development simulation pretends Claude Code printed when reading the usage fails. */
-const SIM_FAILED_RUN: ClaudeRun = {
-  code: 0,
-  signal: null,
-  stdout:
-    JSON.stringify({
-      type: 'result',
-      subtype: 'success',
-      is_error: false,
-      result: 'Failed to load usage data (simulated failure).',
-    }) + '\n',
-  stderr: '',
-};
-const SIM_ERROR =
-  "No plan usage in Claude Code's /usage: Failed to load usage data (simulated failure).";
+/**
+ * The shared folder of the Extension Development Host, apart from the installed extension's.
+ * The test proxy keeps its settings there and reads the custom scenario's files from it.
+ */
+function devDir(): string {
+  return path.join(ctx.globalStorageUri.fsPath, 'development');
+}
+
+/** Answers as runClaudeUsage does, with the test proxy's scenario. */
+async function runTestProxy(bin: string): Promise<ClaudeRun> {
+  const settings = readSettings(devDir());
+  const { scenario } = settings;
+  if (scenario === 'passthrough') return runClaudeUsage(bin);
+  const callAt = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, answerDelay(Math.random())));
+  if (scenario === 'notFound') throw new Error(notFoundMessage(bin));
+  // Claude Code prints its times in the zone of the extension host, whose environment it gets.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return { ...scenarioRun(scenario, settings, callAt, zone, devDir()), endedAt: Date.now() };
+}
 
 /** The usage in what `claude -p /usage` printed. Throws an Error that says why there is none. */
-function usageFrom(run: ClaudeRun): UsageData {
+function usageFrom(run: ClaudeRun): Reading {
   // The timeout kills the process with SIGTERM.
   if (run.signal === 'SIGTERM') throw new Error('Claude Code /usage timed out.');
   // A failure still prints its JSON result when it can: then the parser reports it.
   if (run.code !== 0 && !run.stdout.trim()) {
-    const why = run.stderr.trim().split('\n')[0] || 'no output';
+    // The debug log fills the standard error: the reason is the first line outside it.
+    const why = stderrMessage(run.stderr) || 'no output';
     throw new Error(`Claude Code exited with ${run.signal ?? `code ${run.code}`}: ${why}`);
   }
-  return parseUsageOutput(run.stdout);
+  return readUsage(run.stdout, run.stderr, run.endedAt);
 }
 
 /** The contents of the error file: the error, the command and everything it printed. */
@@ -202,43 +208,26 @@ function errorReport(bin: string, error: string, at: number, run?: ClaudeRun): s
   return lines.join('\n') + '\n';
 }
 
-/** Simulation settings from the environment, only in the Extension Development Host. */
-function devSimulation(context: vscode.ExtensionContext): Simulation | undefined {
-  const v = process.env[SIM_ENV];
-  if (!v || context.extensionMode === vscode.ExtensionMode.Production) return undefined;
-  const seconds = Number(v) > 0 ? Number(v) : 30;
-  return {
-    start: Date.now(),
-    periodMs: seconds * 1000,
-    failMs: seconds * 1000,
-    unstartedMs: SIM_UNSTARTED_MS,
-  };
-}
-
 /** Runs every window through one simulated cycle, then shows the real usage again. */
 function startPreview(): void {
   const start = Date.now();
   // Window i takes (i + 1) periods: the preview lasts until the slowest one has reset.
-  sim = {
-    start,
-    periodMs: PREVIEW_PERIOD_MS,
-    failMs: 0,
-    unstartedMs: 0,
-    endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length,
-  };
+  preview = { start, endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length };
   startTicking();
   render();
 }
 
 function stopPreview(): void {
-  sim = devSim;
+  preview = undefined;
   startTicking();
   if (lastData) render();
   else void fetchUsage(true);
 }
 
+/** The time between usage requests: the test proxy's, except in passthrough, else the setting's. */
 function pollMs(): number {
-  return Math.max(30, cfg<number>('pollSeconds') || 120) * 1000;
+  const proxySeconds = proxyOn ? proxyPollSeconds(readSettings(devDir())) : null;
+  return (proxySeconds ?? Math.max(30, cfg<number>('pollSeconds') || 120)) * 1000;
 }
 
 function readState(): SharedState | null {
@@ -249,6 +238,7 @@ function adopt(state: SharedState): void {
   lastState = state;
   lastData = state.data;
   lastFetch = state.dataAt;
+  lastUnconfirmed = state.dataUnconfirmed;
   lastError = state.error;
 }
 
@@ -258,9 +248,6 @@ function adopt(state: SharedState): void {
  * by the window that takes the lock. The others get the result when the state file changes.
  */
 async function fetchUsage(force = false): Promise<void> {
-  // The development simulation never runs Claude Code, even during a preview;
-  // in normal use a preview lets it run underneath.
-  if (devSim) return render();
   const minAge = force ? FORCED_MIN_AGE_MS : pollMs();
   let state = readState();
   if (isFresh(state, minAge, force) && state) {
@@ -287,40 +274,59 @@ async function fetchUsage(force = false): Promise<void> {
 /** Asks Claude Code for the usage; a failure keeps the usage of `prev`. */
 async function request(prev: SharedState | null): Promise<SharedState> {
   const now = Date.now();
-  const next: SharedState = {
-    attemptAt: now,
-    data: prev ? prev.data : lastData,
-    dataAt: prev ? prev.dataAt : lastFetch,
-    error: null,
-    backoffUntil: 0,
-    failureCount: prev?.failureCount ?? 0,
-  };
   const bin = claudeBinary();
   let run: ClaudeRun | undefined;
   try {
-    run = await runClaudeUsage(bin);
-    next.data = usageFrom(run);
-    next.dataAt = Date.now();
-    next.failureCount = 0;
+    run = await runUsage(bin);
+    return nextState(prev, usageFrom(run), now, pollMs());
   } catch (e) {
     // Whatever the cause (Claude Code missing, signed out, rate limited, a report worded
     // differently…), each failure in a row makes every window wait longer before the next try.
-    next.error = (e as Error).message;
-    next.failureCount++;
     // The wait is added when rendering, as a countdown: see errorText().
-    next.backoffUntil = now + backoffDelay(next.failureCount, pollMs());
-    shared?.writeError(errorReport(bin, next.error, now, run));
+    const error = (e as Error).message;
+    shared?.writeError(errorReport(bin, error, now, run));
+    return nextState(prev, { error }, now, pollMs());
   }
-  return next;
 }
 
 /** Shows at once what another window received. */
 function onSharedChange(): void {
-  if (devSim) return;
   const state = shared?.read();
   if (!state) return;
   adopt(state);
   render();
+}
+
+/** Forgets the usage and the error, and reads the usage again, as at activation. */
+function startOver(): void {
+  openShared();
+  lastState = null;
+  lastData = null;
+  lastFetch = 0;
+  lastUnconfirmed = false;
+  lastError = null;
+  render();
+  void fetchUsage();
+}
+
+/**
+ * Deletes the files the extension wrote in the development host's folder, not the custom
+ * scenario's, restores the proxy's defaults, and starts over. The other windows start over
+ * when they see the new reset time in the proxy's settings.
+ */
+function resetTestingEnvironment(): void {
+  shared?.clear();
+  knownResetAt = new Date().toISOString();
+  writeSettings(devDir(), { ...DEFAULT_SETTINGS, resetAt: knownResetAt });
+  startOver();
+}
+
+/** Shows the scenario chosen in any window, and starts over after a reset in another one. */
+function onProxySettingsChange(): void {
+  const { resetAt } = readSettings(devDir());
+  if (resetAt === knownResetAt) return render();
+  knownResetAt = resetAt;
+  startOver();
 }
 
 function thresholds(): Thresholds {
@@ -413,13 +419,6 @@ function tooltip(markdown: string): vscode.MarkdownString {
 
 /** Opens what Claude Code printed the last time the usage could not be read. */
 async function showLastError(): Promise<void> {
-  if (devSim) {
-    // The development simulation never runs Claude Code: show what its failure would have written.
-    const content = errorReport(claudeBinary(), SIM_ERROR, Date.now(), SIM_FAILED_RUN);
-    const doc = await vscode.workspace.openTextDocument({ content, language: 'plaintext' });
-    await vscode.window.showTextDocument(doc, { preview: true });
-    return;
-  }
   const file = shared?.errorFile;
   if (!file || !fs.existsSync(file)) {
     void vscode.window.showInformationMessage('Claude Usage: no failure recorded.');
@@ -435,46 +434,45 @@ function errorText(now = Date.now()): string | null {
 }
 
 function render(): void {
-  if (sim?.endsAt && Date.now() >= sim.endsAt) return stopPreview();
+  if (preview && Date.now() >= preview.endsAt) return stopPreview();
   const limits = thresholds();
   const days = calendar();
   const parts = statusParts();
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
-  const step =
-    sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, sim.unstartedMs, sim.start);
+  const step = preview && simulationStep(now - preview.start, PREVIEW_PERIOD_MS, preview.start);
   const data = step ? step.data : lastData;
-  const error = !step
-    ? errorText(now)
-    : step.retryInMs == null
-      ? null
-      : `${SIM_ERROR} Retrying in ${fmtWait(step.retryInMs)}.`;
+  const error = step ? null : errorText(now);
   const { states, placeholder } = shownStates(
     WINDOWS.map((w) => windowState(w, data, limits, days, step ? step.clock[w.key] : now)),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
-  const source = sim?.endsAt
-    ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`
-    : sim
-      ? 'simulated data'
-      : `fetched ${lastFetch ? fmtAgo(Date.now() - lastFetch) : 'never'}`;
-  const click = sim?.endsAt ? 'end the preview' : sim ? 'restart' : 'refresh';
+  const source = preview
+    ? `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left`
+    : fetchedSource(lastFetch, lastUnconfirmed, now);
+  const click = preview ? 'end the preview' : 'refresh';
+  const beaker = preview || proxyOn ? '$(beaker) ' : '';
+  const proxyLine = proxyOn
+    ? `\n\nTest proxy: ${mdText(scenarioLabel(readSettings(devDir()).scenario))}`
+    : '';
 
   states.forEach((st, i) => {
     const item = statusItems[i];
     if (!st) {
       // While the 5-hour session has no data, its item shows the loading or warning placeholder.
       if (i === 0 && placeholder) {
-        item.text = error ? '$(warning) Claude usage' : '$(sync~spin) Claude usage';
+        item.text = `${beaker}${error ? '$(warning)' : '$(sync~spin)'} Claude usage`;
         item.color = undefined;
-        item.tooltip = error ? tooltip(`⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}`) : 'Loading…';
+        item.tooltip = tooltip(
+          (error ? `⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}` : 'Loading…') + proxyLine,
+        );
         item.show();
       } else item.hide();
       return;
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
     // The warning marks usage that may be out of date. Each item gets it: the user may hide either.
-    item.text = `${sim ? '$(beaker) ' : ''}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
+    item.text = `${beaker}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
     const pace =
@@ -487,12 +485,13 @@ function render(): void {
         `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n` +
         `- Pace: ${pace}\n\n` +
         `_${source[0].toUpperCase()}${source.slice(1)} · click to ${click}_` +
-        (error ? `\n\n⚠ ${mdText(error)} · ${SHOW_ERROR_LINK}` : ''),
+        (error ? `\n\n⚠ ${mdText(error)} · ${SHOW_ERROR_LINK}` : '') +
+        proxyLine,
     );
     item.show();
   });
 
-  const fetchedAt = sim || !lastFetch ? null : lastFetch;
+  const fetchedAt = preview || !lastFetch ? null : lastFetch;
   if (view)
     void view.webview.postMessage({
       design: viewDesign(cfg('view.design')),
@@ -500,6 +499,7 @@ function render(): void {
       error,
       source,
       fetchedAt,
+      fetchedUnconfirmed: lastUnconfirmed,
     } satisfies ViewMessage);
 }
 
@@ -556,24 +556,26 @@ function viewPage(webview: vscode.Webview): string {
 }
 
 // ---------- lifecycle ----------
-/** Elapsed-time % moves without network; in a simulation, the usage moves too. */
+/** Elapsed-time % moves without network; in a preview, the usage moves too. */
 function startTicking(): void {
   clearInterval(tickTimer);
-  tickTimer = setInterval(render, sim ? SIM_TICK_MS : TICK_MS);
+  tickTimer = setInterval(render, preview ? PREVIEW_TICK_MS : TICK_MS);
 }
 
 /**
  * Opens the shared state in Claude Code's config folder, so that every window using the same
  * Claude login shares it, including windows of dev containers that mount the same Claude config
  * volume. Without that folder, uses the extension's storage, which only the windows of one
- * machine or container share.
+ * machine or container share. The development host uses a folder of its own.
  */
 function openShared(): void {
   unwatch?.();
   const config = claudeConfigDir();
-  const dir = fs.existsSync(config)
-    ? path.join(config, 'claude-usage-hpee5o')
-    : ctx.globalStorageUri.fsPath;
+  const dir = proxyOn
+    ? devDir()
+    : fs.existsSync(config)
+      ? path.join(config, 'claude-usage-hpee5o')
+      : ctx.globalStorageUri.fsPath;
   const cache = new SharedCache(dir);
   shared = cache;
   fs.watchFile(cache.file, { interval: 2000 }, onSharedChange);
@@ -615,15 +617,14 @@ function createStatusItems(): void {
 
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
-  devSim = devSimulation(context);
-  sim = devSim;
+  proxyOn = context.extensionMode === vscode.ExtensionMode.Development;
+  runUsage = proxyOn ? runTestProxy : runClaudeUsage;
   createStatusItems();
 
   context.subscriptions.push(
     { dispose: () => statusItems.forEach((it) => it.dispose()) },
     vscode.commands.registerCommand('claudeUsage.refresh', () => {
-      if (sim?.endsAt) return stopPreview();
-      if (sim) sim.start = Date.now(); // restart the development simulation
+      if (preview) return stopPreview();
       return fetchUsage(true);
     }),
     vscode.commands.registerCommand('claudeUsage.preview', startPreview),
@@ -670,6 +671,23 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     },
   );
+
+  if (proxyOn) {
+    // Lists the proxy's commands in the Command Palette.
+    void vscode.commands.executeCommand('setContext', 'claudeUsage.testProxy', true);
+    knownResetAt = readSettings(devDir()).resetAt;
+    const file = settingsFile(devDir());
+    fs.watchFile(file, { interval: 2000 }, onProxySettingsChange);
+    context.subscriptions.push(
+      { dispose: () => fs.unwatchFile(file) },
+      ...registerTestProxyCommands({
+        dir: devDir(),
+        zone: () => calendar().timeZone,
+        changed: render,
+        reset: resetTestingEnvironment,
+      }),
+    );
+  }
 
   openShared();
   startTicking();
