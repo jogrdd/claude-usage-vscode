@@ -4,6 +4,7 @@ import {
   CUSTOM_STDERR,
   CUSTOM_STDOUT,
   SCENARIOS,
+  changeSettings,
   parsePercent,
   parseResetInput,
   readSettings,
@@ -40,7 +41,7 @@ export function registerTestProxyCommands(host: TestProxyHost): vscode.Disposabl
 }
 
 function update(host: TestProxyHost, change: Partial<ProxySettings>): void {
-  writeSettings(host.dir, { ...readSettings(host.dir), ...change });
+  writeSettings(host.dir, changeSettings(readSettings(host.dir), change, Date.now()));
   host.changed();
 }
 
@@ -88,10 +89,15 @@ async function setUsage(
   key: 'sessionUsed' | 'weeklyUsed',
   name: string,
 ): Promise<void> {
-  const current = readSettings(host.dir)[key];
+  const s = readSettings(host.dir);
+  const current = s[key];
+  const starts =
+    key === 'sessionUsed' && s.sessionReset === 'none'
+      ? ' The session has not started: this starts it, its reset 5 hours from now.'
+      : '';
   const value = await ask(
     `${name} usage`,
-    `Usage % of the ${name}, 0 to 100. Empty for the default.`,
+    `Usage % of the ${name}, 0 to 100. Empty for the default.${starts}`,
     current == null ? '' : String(current),
     parsePercent,
   );
@@ -104,7 +110,7 @@ async function setReset(host: TestProxyHost, session: boolean): Promise<void> {
   const value = await ask(
     `${session ? '5-hour session' : 'weekly limit'} reset`,
     `A date and time YYYY-MM-DD HH:MM (${zone}), or an offset from now such as +2h10 or -10m` +
-      (session ? ', or none for a session that has not started' : '') +
+      (session ? ', or none for a session that has not started (its usage becomes 0 %)' : '') +
       `. Empty for the default: ${session ? '3 hours' : '4 days'} after each call.`,
     resetInputText(current, zone),
     (t) => parseResetInput(t, Date.now(), zone, session),

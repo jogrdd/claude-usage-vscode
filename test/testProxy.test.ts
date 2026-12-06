@@ -9,6 +9,7 @@ import {
   CUSTOM_STDOUT,
   DEFAULT_SETTINGS,
   answerDelay,
+  changeSettings,
   customRun,
   parsePercent,
   parseResetInput,
@@ -134,11 +135,7 @@ describe('simulatedReport', () => {
     );
   });
 
-  it('prints no session reset, and 0 % by default, for a session that has not started', () => {
-    assert.deepEqual(parsed({ sessionReset: 'none' }).five_hour, {
-      utilization: 0,
-      resets_at: null,
-    });
+  it('prints no session reset for a session that has not started', () => {
     assert.deepEqual(parsed({ sessionReset: 'none', sessionUsed: 12 }).five_hour, {
       utilization: 12,
       resets_at: null,
@@ -194,6 +191,45 @@ describe('customRun', () => {
     put(CUSTOM_STDOUT, 'out');
     put(CUSTOM_STDERR, 'err');
     assert.deepEqual(run('custom', {}, dir), customRun(dir));
+  });
+});
+
+describe('changeSettings', () => {
+  const AT_10 = Date.parse('2026-12-06T10:00:00Z');
+  const AT_15 = Date.parse('2026-12-06T15:00:00Z');
+  const change = (from: Partial<ProxySettings>, to: Partial<ProxySettings>) =>
+    changeSettings(settings(from), to, AT_10);
+
+  it('sets the session usage to 0 % when its reset becomes none', () => {
+    assert.deepEqual(
+      change({ sessionUsed: 73 }, { sessionReset: 'none' }),
+      settings({ sessionUsed: 0, sessionReset: 'none' }),
+    );
+  });
+
+  it('starts a session that has not started when its usage is set, its reset 5 hours later', () => {
+    for (const used of [40, 0, null])
+      assert.deepEqual(
+        change({ sessionUsed: 0, sessionReset: 'none' }, { sessionUsed: used }),
+        settings({ sessionUsed: used, sessionReset: AT_15 }),
+        String(used),
+      );
+  });
+
+  it('keeps the other session value otherwise', () => {
+    const reset = Date.parse('2026-12-06T18:00:00Z');
+    assert.deepEqual(
+      change({ sessionUsed: 12, sessionReset: reset }, { sessionUsed: 40 }),
+      settings({ sessionUsed: 40, sessionReset: reset }),
+    );
+    assert.deepEqual(
+      change({ sessionUsed: 12 }, { sessionReset: reset }),
+      settings({ sessionUsed: 12, sessionReset: reset }),
+    );
+    assert.deepEqual(
+      change({ sessionUsed: 0, sessionReset: 'none' }, { weeklyUsed: 30 }),
+      settings({ sessionUsed: 0, sessionReset: 'none', weeklyUsed: 30 }),
+    );
   });
 });
 

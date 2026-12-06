@@ -119,6 +119,24 @@ export function writeSettings(dir: string, s: ProxySettings): void {
   writeAtomic(settingsFile(dir), JSON.stringify(file, null, 2));
 }
 
+const SESSION_MS = 5 * 3600_000;
+
+/**
+ * The settings after a command's `change` at `now`, keeping the session coherent: a session that
+ * has not started has used 0 %, and setting its usage starts it, its reset 5 hours later.
+ */
+export function changeSettings(
+  s: ProxySettings,
+  change: Partial<ProxySettings>,
+  now: number,
+): ProxySettings {
+  const next = { ...s, ...change };
+  if (change.sessionReset === 'none') next.sessionUsed = 0;
+  else if ('sessionUsed' in change && next.sessionReset === 'none')
+    next.sessionReset = now + SESSION_MS;
+  return next;
+}
+
 /** Each answer but passthrough comes this long after the call, `random` being 0–1. */
 export function answerDelay(random: number): number {
   return 500 + random * 1000;
@@ -146,17 +164,16 @@ export function printedTime(epoch: number, zone: string): string {
 
 /**
  * The /usage report for a call at `callAt`, its times printed in `zone`. A session without a
- * reset is one that has not started: its default usage is then 0 %.
+ * reset, one that has not started, prints none.
  */
 export function simulatedReport(s: ProxySettings, callAt: number, zone: string): string {
   const sessionReset = s.sessionReset ?? callAt + DEFAULT_SESSION_RESET_MS;
   const weeklyReset = s.weeklyReset ?? callAt + DEFAULT_WEEKLY_RESET_MS;
-  const sessionUsed = s.sessionUsed ?? (sessionReset === 'none' ? 0 : DEFAULT_SESSION_USED);
   const resets = (t: number | 'none') => (t === 'none' ? '' : ` · resets ${printedTime(t, zone)}`);
   return [
     'You are currently using your subscription to power your Claude Code usage',
     '',
-    `Current session: ${sessionUsed}% used${resets(sessionReset)}`,
+    `Current session: ${s.sessionUsed ?? DEFAULT_SESSION_USED}% used${resets(sessionReset)}`,
     `Current week (all models): ${s.weeklyUsed ?? DEFAULT_WEEKLY_USED}% used${resets(weeklyReset)}`,
   ].join('\n');
 }
