@@ -20,9 +20,10 @@ import {
   windowState,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData } from './usage';
-import { SharedCache, backoffDelay, isFresh } from './sharedCache';
+import { SharedCache, isFresh, nextState } from './sharedCache';
 import type { SharedState } from './sharedCache';
-import { USAGE_ARGS, parseUsageOutput, resultMessage } from './cliUsage';
+import { USAGE_ARGS, readUsage, resultMessage, stderrMessage } from './cliUsage';
+import type { Reading } from './cliUsage';
 import { viewDesign } from './view';
 import type { ViewMessage } from './view';
 import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
@@ -124,6 +125,8 @@ interface ClaudeRun {
   signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
+  /** When the process ended (epoch ms). */
+  endedAt: number;
 }
 
 /** Runs `claude -p /usage`; rejects only if it cannot be started. */
@@ -149,12 +152,14 @@ function runClaudeUsage(bin: string): Promise<ClaudeRun> {
         ),
       ),
     );
-    child.on('close', (code, signal) => resolve({ code, signal, stdout: out, stderr: err }));
+    child.on('close', (code, signal) =>
+      resolve({ code, signal, stdout: out, stderr: err, endedAt: Date.now() }),
+    );
   });
 }
 
 /** What the development simulation pretends Claude Code printed when reading the usage fails. */
-const SIM_FAILED_RUN: ClaudeRun = {
+const SIM_FAILED_RUN: Omit<ClaudeRun, 'endedAt'> = {
   code: 0,
   signal: null,
   stdout:
@@ -170,19 +175,25 @@ const SIM_ERROR =
   "No plan usage in Claude Code's /usage: Failed to load usage data (simulated failure).";
 
 /** The usage in what `claude -p /usage` printed. Throws an Error that says why there is none. */
-function usageFrom(run: ClaudeRun): UsageData {
+function usageFrom(run: ClaudeRun): Reading {
   // The timeout kills the process with SIGTERM.
   if (run.signal === 'SIGTERM') throw new Error('Claude Code /usage timed out.');
   // A failure still prints its JSON result when it can: then the parser reports it.
   if (run.code !== 0 && !run.stdout.trim()) {
-    const why = run.stderr.trim().split('\n')[0] || 'no output';
+    // The debug log fills the standard error: the reason is the first line outside it.
+    const why = stderrMessage(run.stderr) || 'no output';
     throw new Error(`Claude Code exited with ${run.signal ?? `code ${run.code}`}: ${why}`);
   }
-  return parseUsageOutput(run.stdout);
+  return readUsage(run.stdout, run.stderr, run.endedAt);
 }
 
 /** The contents of the error file: the error, the command and everything it printed. */
-function errorReport(bin: string, error: string, at: number, run?: ClaudeRun): string {
+function errorReport(
+  bin: string,
+  error: string,
+  at: number,
+  run?: Omit<ClaudeRun, 'endedAt'>,
+): string {
   const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
   const lines = [
     'Claude Usage could not read the usage from Claude Code.',
@@ -287,31 +298,19 @@ async function fetchUsage(force = false): Promise<void> {
 /** Asks Claude Code for the usage; a failure keeps the usage of `prev`. */
 async function request(prev: SharedState | null): Promise<SharedState> {
   const now = Date.now();
-  const next: SharedState = {
-    attemptAt: now,
-    data: prev ? prev.data : lastData,
-    dataAt: prev ? prev.dataAt : lastFetch,
-    error: null,
-    backoffUntil: 0,
-    failureCount: prev?.failureCount ?? 0,
-  };
   const bin = claudeBinary();
   let run: ClaudeRun | undefined;
   try {
     run = await runClaudeUsage(bin);
-    next.data = usageFrom(run);
-    next.dataAt = Date.now();
-    next.failureCount = 0;
+    return nextState(prev, usageFrom(run), now, pollMs());
   } catch (e) {
     // Whatever the cause (Claude Code missing, signed out, rate limited, a report worded
     // differently…), each failure in a row makes every window wait longer before the next try.
-    next.error = (e as Error).message;
-    next.failureCount++;
     // The wait is added when rendering, as a countdown: see errorText().
-    next.backoffUntil = now + backoffDelay(next.failureCount, pollMs());
-    shared?.writeError(errorReport(bin, next.error, now, run));
+    const error = (e as Error).message;
+    shared?.writeError(errorReport(bin, error, now, run));
+    return nextState(prev, { error }, now, pollMs());
   }
-  return next;
 }
 
 /** Shows at once what another window received. */

@@ -3,6 +3,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import type { Reading } from './cliUsage';
 import type { UsageData } from './usage';
 
 /** The outcome of the last request, as every window shows it. */
@@ -31,6 +32,40 @@ export const BACKOFF_MAX_MS = 60 * 60_000;
  */
 export function backoffDelay(count: number, baseMs: number): number {
   return Math.min(baseMs * BACKOFF_FACTOR ** Math.max(0, count - 1), BACKOFF_MAX_MS);
+}
+
+/**
+ * The state after a request made at `attemptAt`, from the state before it and the request's
+ * outcome: the usage read, or why there is none. A failure keeps the usage received before and
+ * makes every window wait longer after each failure in a row. The time of the usage never moves
+ * back: a reading older than the usage shown keeps the time shown.
+ */
+export function nextState(
+  prev: SharedState | null,
+  outcome: Reading | { error: string },
+  attemptAt: number,
+  baseMs: number,
+): SharedState {
+  const dataAt = prev?.dataAt ?? 0;
+  if ('error' in outcome) {
+    const failureCount = (prev?.failureCount ?? 0) + 1;
+    return {
+      attemptAt,
+      data: prev?.data ?? null,
+      dataAt,
+      error: outcome.error,
+      backoffUntil: attemptAt + backoffDelay(failureCount, baseMs),
+      failureCount,
+    };
+  }
+  return {
+    attemptAt,
+    data: outcome.data,
+    dataAt: Math.max(dataAt, outcome.fetchedAt),
+    error: null,
+    backoffUntil: 0,
+    failureCount: 0,
+  };
 }
 
 /** A lock older than this was left by a window that closed during its request. */

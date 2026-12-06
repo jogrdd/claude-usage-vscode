@@ -8,6 +8,8 @@ import type { UsageData } from './usage';
  * - `--no-session-persistence`: no session is added to the user's history at each poll.
  * - `--strict-mcp-config`: the user's MCP servers are not started.
  * - `disableAllHooks`: the user's SessionStart and SessionEnd hooks do not run at each poll.
+ * - `--debug-to-stderr`: the debug log tells whether the report holds usage read just now or the
+ *   last usage Claude Code saved, which it prints the same way when it cannot reach the endpoint.
  */
 export const USAGE_ARGS: readonly string[] = [
   '-p',
@@ -18,7 +20,47 @@ export const USAGE_ARGS: readonly string[] = [
   '--strict-mcp-config',
   '--settings',
   '{"disableAllHooks":true}',
+  '--debug-to-stderr',
 ];
+
+/** A line of Claude Code's debug log, e.g. `2026-12-06T15:55:08.692Z [DEBUG] …`. */
+const DEBUG_LINE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[[A-Z]+\] /;
+
+/** The first line of the standard error that is not part of the debug log; empty if none. */
+export function stderrMessage(stderr: string): string {
+  return (
+    stderr
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => l && !DEBUG_LINE.test(l)) ?? ''
+  );
+}
+
+/**
+ * What the debug log says about the usage in the report:
+ * - `failed`: the endpoint failed or answered without usage, so the report holds the last usage
+ *   Claude Code saved;
+ * - `fresh`: the endpoint answered during this run;
+ * - `snapshot`: another Claude Code process read the endpoint `ageSeconds` before, when known;
+ * - `unconfirmed`: the log does not tell.
+ */
+export type LogKind = 'failed' | 'fresh' | 'snapshot' | 'unconfirmed';
+
+/**
+ * Classifies the debug log on fragments of its lines rather than their whole wording, which
+ * Claude Code may change. A failure wins over a success line in the same log.
+ */
+export function classifyLog(stderr: string): { kind: LogKind; ageSeconds: number | null } {
+  const has = (fragment: string) => stderr.includes(fragment);
+  if (has('Failed to load usage data') || has('fieldless or non-object body'))
+    return { kind: 'failed', ageSeconds: null };
+  if (has('fetchUtilization: 200')) return { kind: 'fresh', ageSeconds: null };
+  if (has('answered from a snapshot')) {
+    const age = /answered from a snapshot (\d+)s old/.exec(stderr);
+    return { kind: 'snapshot', ageSeconds: age ? Number(age[1]) : null };
+  }
+  return { kind: 'unconfirmed', ageSeconds: null };
+}
 
 /** The final JSON message of `--output-format json`, which may follow other lines. */
 export interface ResultMessage {
@@ -52,11 +94,32 @@ export function resultMessage(stdout: string): ResultMessage | null {
   }
 }
 
+/** The usage read by one run of `claude` with USAGE_ARGS. */
+export interface Reading {
+  data: UsageData;
+  /** When the usage was read from the endpoint, at the latest (epoch ms). */
+  fetchedAt: number;
+  /** False when the debug log does not tell whether the usage was read during the run. */
+  confirmed: boolean;
+}
+
 /**
- * Parses the whole standard output of `claude` run with USAGE_ARGS. Throws an Error whose
- * message says why no usage could be read.
+ * Past its reset time by more than this, a window's usage is out of date. The report cuts its
+ * times to the minute, and the server's resets fall a fraction of a second around the hour.
  */
-export function parseUsageOutput(stdout: string, now = Date.now()): UsageData {
+export const STALE_RESET_MARGIN_MS = 2 * 60_000;
+
+/** The windows checked for a passed reset, in order, with the name the error gives them. */
+const WINDOW_NAMES: readonly [string, string][] = [
+  ['five_hour', 'the 5-hour session'],
+  ['seven_day', 'the weekly limit'],
+];
+
+/**
+ * Reads the usage from what `claude` run with USAGE_ARGS printed and when it ended. Throws an
+ * Error whose message says why no usage could be read, or why the usage printed is out of date.
+ */
+export function readUsage(stdout: string, stderr: string, endedAt: number): Reading {
   const msg = resultMessage(stdout);
   if (!msg)
     throw new Error(`Unexpected output from Claude Code: ${firstLine(stdout) || '(empty)'}`);
@@ -65,7 +128,19 @@ export function parseUsageOutput(stdout: string, now = Date.now()): UsageData {
     const why = firstLine(text) || msg.subtype || 'unknown error';
     throw new Error(`Claude Code /usage failed: ${why}`);
   }
-  return parseUsageText(text, now);
+  const log = classifyLog(stderr);
+  if (log.kind === 'failed') throw new Error('Claude Code could not refresh the usage.');
+  const data = parseUsageText(text, endedAt);
+  for (const [key, name] of WINDOW_NAMES) {
+    const reset = data[key]?.resets_at;
+    if (reset && Date.parse(reset) < endedAt - STALE_RESET_MARGIN_MS)
+      throw new Error(`Claude Code's usage is out of date: ${name}'s reset time has passed.`);
+  }
+  return {
+    data,
+    fetchedAt: endedAt - (log.ageSeconds ?? 0) * 1000,
+    confirmed: log.kind !== 'unconfirmed',
+  };
 }
 
 /** A window's line, e.g. `Current session: 4% used · resets Dec 4, 7:10pm (UTC)`. */

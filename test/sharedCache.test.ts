@@ -9,6 +9,7 @@ import {
   SharedCache,
   backoffDelay,
   isFresh,
+  nextState,
   toFile,
 } from '../src/sharedCache.ts';
 import type { SharedState } from '../src/sharedCache.ts';
@@ -61,6 +62,56 @@ describe('backoffDelay', () => {
     assert.equal(backoffDelay(9, 2 * MIN), 51.2578125 * MIN);
     assert.equal(backoffDelay(10, 2 * MIN), BACKOFF_MAX_MS);
     assert.equal(backoffDelay(100, 2 * MIN), BACKOFF_MAX_MS);
+  });
+});
+
+describe('nextState', () => {
+  const MIN = 60_000;
+  const LATER = NOW + 10 * MIN;
+  const usage = { five_hour: { utilization: 50, resets_at: null } };
+
+  it('adopts the usage read, with the time it was read, and ends a run of failures', () => {
+    const prev = state({ error: 'HTTP 500', failureCount: 2, backoffUntil: LATER + MIN });
+    const reading = { data: usage, fetchedAt: LATER - 37_000, confirmed: true };
+    assert.deepEqual(nextState(prev, reading, LATER - 40_000, 2 * MIN), {
+      attemptAt: LATER - 40_000,
+      data: usage,
+      dataAt: LATER - 37_000,
+      error: null,
+      backoffUntil: 0,
+      failureCount: 0,
+    });
+  });
+
+  it('never moves the time of the usage back', () => {
+    const prev = state({ dataAt: NOW + 10_000 });
+    const reading = { data: usage, fetchedAt: NOW - 10_000, confirmed: true };
+    const next = nextState(prev, reading, NOW, 2 * MIN);
+    assert.equal(next.dataAt, NOW + 10_000);
+    assert.deepEqual(next.data, usage);
+  });
+
+  it('keeps the usage and its time on failure, and waits longer after each failure in a row', () => {
+    const prev = state({ dataAt: NOW - 5 * MIN, failureCount: 1 });
+    assert.deepEqual(
+      nextState(prev, { error: 'Claude Code could not refresh the usage.' }, LATER, 2 * MIN),
+      {
+        attemptAt: LATER,
+        data: prev.data,
+        dataAt: NOW - 5 * MIN,
+        error: 'Claude Code could not refresh the usage.',
+        backoffUntil: LATER + 3 * MIN,
+        failureCount: 2,
+      },
+    );
+  });
+
+  it('has no usage after a first request that fails', () => {
+    const next = nextState(null, { error: 'Claude Code /usage timed out.' }, NOW, 2 * MIN);
+    assert.equal(next.data, null);
+    assert.equal(next.dataAt, 0);
+    assert.equal(next.failureCount, 1);
+    assert.equal(next.backoffUntil, NOW + 2 * MIN);
   });
 });
 
