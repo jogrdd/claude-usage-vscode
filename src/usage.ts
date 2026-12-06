@@ -242,7 +242,7 @@ export function statusText(
   return out.join(' ');
 }
 
-// ---------- simulation (development only) ----------
+// ---------- preview ----------
 
 /** Usage % against elapsed time % over one simulated window: passes through every level. */
 export const SIM_CURVE: readonly (readonly [time: number, used: number])[] = [
@@ -264,27 +264,7 @@ function interpolate(curve: typeof SIM_CURVE, x: number): number {
   return curve[curve.length - 1][1];
 }
 
-interface SimulatedWindow {
-  data: UsageWindowData;
-  /** The simulated time (epoch ms) at which to evaluate the window. */
-  clock: number;
-}
-
-/**
- * A simulated window `phase` (0–1) of the way through SIM_CURVE. Its reset is fixed for the
- * whole run, `w.seconds` after `start`, as a real reset is; the run's clock moves towards it.
- */
-function simulatedWindow(w: WindowDef, phase: number, start: number): SimulatedWindow {
-  return {
-    data: {
-      utilization: interpolate(SIM_CURVE, phase * 100),
-      resets_at: new Date(start + w.seconds * 1000).toISOString(),
-    },
-    clock: start + phase * w.seconds * 1000,
-  };
-}
-
-/** What the simulation shows at one moment; `retryInMs` is set while reading the usage fails. */
+/** What the preview shows at one moment. */
 export interface SimulationStep {
   data: UsageData;
   /**
@@ -292,48 +272,30 @@ export interface SimulationStep {
    * window runs at its own speed towards its fixed reset time.
    */
   clock: Record<WindowDef['key'], number>;
-  retryInMs: number | null;
 }
 
 /**
  * One moment of a simulation that loops: every window runs through SIM_CURVE in `periodMs` of
- * real time, the weekly one at half speed, both from reset at elapsedMs 0. Once the weekly
- * window has reset, reading the usage fails for `failMs` and the automatic retry starts the
- * next loop. The failure keeps showing the last usage, as a real one does. With `failMs` 0 it
- * never fails.
- *
- * A window that resets within the loop (the 5-hour one) then stays unstarted, at 0% with no
- * reset time, for `unstartedMs` before it runs through SIM_CURVE again; it may stay so until
- * the loop ends. With `unstartedMs` 0 it starts again at once.
+ * real time, the weekly one at half speed, both from reset at elapsedMs 0. A window that resets
+ * within the loop (the 5-hour one) starts again at once.
  *
  * Every run of a window starts at `start` (epoch ms), the real time the simulation began, and
- * resets one window length later.
+ * resets one window length later: its reset is fixed, as a real one is, and its clock moves
+ * towards it.
  */
-export function simulationStep(
-  elapsedMs: number,
-  periodMs: number,
-  failMs: number,
-  unstartedMs: number,
-  start: number,
-): SimulationStep {
+export function simulationStep(elapsedMs: number, periodMs: number, start: number): SimulationStep {
   // Window i takes (i + 1) periods: a cycle lasts until the slowest one has reset.
-  const cycleMs = periodMs * WINDOWS.length;
-  const t = elapsedMs % (cycleMs + failMs);
-  const failing = t >= cycleMs;
-  const at = failing ? cycleMs - 1 : t;
+  const at = elapsedMs % (periodMs * WINDOWS.length);
   const data: UsageData = {};
   const clock = {} as SimulationStep['clock'];
   WINDOWS.forEach((w, i) => {
     const runMs = periodMs * (i + 1);
-    const sinceReset = at % runMs;
-    const sw =
-      at < runMs
-        ? simulatedWindow(w, sinceReset / runMs, start)
-        : sinceReset < unstartedMs
-          ? { data: { utilization: 0, resets_at: null }, clock: start }
-          : simulatedWindow(w, (sinceReset - unstartedMs) / runMs, start);
-    data[w.key] = sw.data;
-    clock[w.key] = sw.clock;
+    const phase = (at % runMs) / runMs;
+    data[w.key] = {
+      utilization: interpolate(SIM_CURVE, phase * 100),
+      resets_at: new Date(start + w.seconds * 1000).toISOString(),
+    };
+    clock[w.key] = start + phase * w.seconds * 1000;
   });
-  return { data, clock, retryInMs: failing ? cycleMs + failMs - t : null };
+  return { data, clock };
 }

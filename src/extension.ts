@@ -41,11 +41,8 @@ const CHECK_MS = 10_000;
  * windows that open together then make a single request.
  */
 const FORCED_MIN_AGE_MS = 15_000;
-/** Set by the "Run Extension (simulated usage)" launch config: seconds per simulated window. */
-const SIM_ENV = 'CLAUDE_USAGE_SIMULATE';
-const SIM_TICK_MS = 1000;
-/** How long the development simulation shows an unstarted 5-hour session, whatever the period. */
-const SIM_UNSTARTED_MS = 10_000;
+/** How often the preview redraws, as its usage moves. */
+const PREVIEW_TICK_MS = 1000;
 /** Seconds per 5-hour window in the preview; the weekly window takes twice as long. */
 const PREVIEW_PERIOD_MS = 30_000;
 /**
@@ -70,29 +67,13 @@ let shared: SharedCache | undefined;
 let unwatch: (() => void) | undefined;
 /** Last state this window wrote or read, used when the shared file is missing. */
 let lastState: SharedState | null = null;
-/**
- * Fake data shown instead of the real usage: a preview (claudeUsage.preview), which ends by
- * itself, or the endless simulation of the development host (CLAUDE_USAGE_SIMULATE).
- */
-interface Simulation {
+/** Fake data shown instead of the real usage (claudeUsage.preview), until it ends by itself. */
+interface Preview {
   start: number;
-  periodMs: number;
-  /**
-   * Development simulation only: after each cycle, reading the usage fails for this long, to
-   * show the error. 0 in a preview, which never fails.
-   */
-  failMs: number;
-  /**
-   * Development simulation only: after its reset within a cycle, the 5-hour window stays
-   * unstarted for this long, to show a session that has not started. 0 in a preview.
-   */
-  unstartedMs: number;
-  /** Preview only: when it ends and the real usage comes back. */
-  endsAt?: number;
+  /** When it ends and the real usage comes back. */
+  endsAt: number;
 }
-let sim: Simulation | undefined;
-/** The development simulation, kept apart so that a preview cannot end it. */
-let devSim: Simulation | undefined;
+let preview: Preview | undefined;
 /** Bar style shown while the user browses the styles, before they pick one. */
 let barStyleTrial: string | undefined;
 
@@ -160,22 +141,6 @@ function runClaudeUsage(bin: string): Promise<ClaudeRun> {
   });
 }
 
-/** What the development simulation pretends Claude Code printed when reading the usage fails. */
-const SIM_FAILED_RUN: Omit<ClaudeRun, 'endedAt'> = {
-  code: 0,
-  signal: null,
-  stdout:
-    JSON.stringify({
-      type: 'result',
-      subtype: 'success',
-      is_error: false,
-      result: 'Failed to load usage data (simulated failure).',
-    }) + '\n',
-  stderr: '',
-};
-const SIM_ERROR =
-  "No plan usage in Claude Code's /usage: Failed to load usage data (simulated failure).";
-
 /** The usage in what `claude -p /usage` printed. Throws an Error that says why there is none. */
 function usageFrom(run: ClaudeRun): Reading {
   // The timeout kills the process with SIGTERM.
@@ -190,12 +155,7 @@ function usageFrom(run: ClaudeRun): Reading {
 }
 
 /** The contents of the error file: the error, the command and everything it printed. */
-function errorReport(
-  bin: string,
-  error: string,
-  at: number,
-  run?: Omit<ClaudeRun, 'endedAt'>,
-): string {
+function errorReport(bin: string, error: string, at: number, run?: ClaudeRun): string {
   const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
   const lines = [
     'Claude Usage could not read the usage from Claude Code.',
@@ -215,36 +175,17 @@ function errorReport(
   return lines.join('\n') + '\n';
 }
 
-/** Simulation settings from the environment, only in the Extension Development Host. */
-function devSimulation(context: vscode.ExtensionContext): Simulation | undefined {
-  const v = process.env[SIM_ENV];
-  if (!v || context.extensionMode === vscode.ExtensionMode.Production) return undefined;
-  const seconds = Number(v) > 0 ? Number(v) : 30;
-  return {
-    start: Date.now(),
-    periodMs: seconds * 1000,
-    failMs: seconds * 1000,
-    unstartedMs: SIM_UNSTARTED_MS,
-  };
-}
-
 /** Runs every window through one simulated cycle, then shows the real usage again. */
 function startPreview(): void {
   const start = Date.now();
   // Window i takes (i + 1) periods: the preview lasts until the slowest one has reset.
-  sim = {
-    start,
-    periodMs: PREVIEW_PERIOD_MS,
-    failMs: 0,
-    unstartedMs: 0,
-    endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length,
-  };
+  preview = { start, endsAt: start + PREVIEW_PERIOD_MS * WINDOWS.length };
   startTicking();
   render();
 }
 
 function stopPreview(): void {
-  sim = devSim;
+  preview = undefined;
   startTicking();
   if (lastData) render();
   else void fetchUsage(true);
@@ -272,9 +213,6 @@ function adopt(state: SharedState): void {
  * by the window that takes the lock. The others get the result when the state file changes.
  */
 async function fetchUsage(force = false): Promise<void> {
-  // The development simulation never runs Claude Code, even during a preview;
-  // in normal use a preview lets it run underneath.
-  if (devSim) return render();
   const minAge = force ? FORCED_MIN_AGE_MS : pollMs();
   let state = readState();
   if (isFresh(state, minAge, force) && state) {
@@ -318,7 +256,6 @@ async function request(prev: SharedState | null): Promise<SharedState> {
 
 /** Shows at once what another window received. */
 function onSharedChange(): void {
-  if (devSim) return;
   const state = shared?.read();
   if (!state) return;
   adopt(state);
@@ -415,13 +352,6 @@ function tooltip(markdown: string): vscode.MarkdownString {
 
 /** Opens what Claude Code printed the last time the usage could not be read. */
 async function showLastError(): Promise<void> {
-  if (devSim) {
-    // The development simulation never runs Claude Code: show what its failure would have written.
-    const content = errorReport(claudeBinary(), SIM_ERROR, Date.now(), SIM_FAILED_RUN);
-    const doc = await vscode.workspace.openTextDocument({ content, language: 'plaintext' });
-    await vscode.window.showTextDocument(doc, { preview: true });
-    return;
-  }
   const file = shared?.errorFile;
   if (!file || !fs.existsSync(file)) {
     void vscode.window.showInformationMessage('Claude Usage: no failure recorded.');
@@ -437,30 +367,23 @@ function errorText(now = Date.now()): string | null {
 }
 
 function render(): void {
-  if (sim?.endsAt && Date.now() >= sim.endsAt) return stopPreview();
+  if (preview && Date.now() >= preview.endsAt) return stopPreview();
   const limits = thresholds();
   const days = calendar();
   const parts = statusParts();
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
-  const step =
-    sim && simulationStep(now - sim.start, sim.periodMs, sim.failMs, sim.unstartedMs, sim.start);
+  const step = preview && simulationStep(now - preview.start, PREVIEW_PERIOD_MS, preview.start);
   const data = step ? step.data : lastData;
-  const error = !step
-    ? errorText(now)
-    : step.retryInMs == null
-      ? null
-      : `${SIM_ERROR} Retrying in ${fmtWait(step.retryInMs)}.`;
+  const error = step ? null : errorText(now);
   const { states, placeholder } = shownStates(
     WINDOWS.map((w) => windowState(w, data, limits, days, step ? step.clock[w.key] : now)),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
-  const source = sim?.endsAt
-    ? `preview, ${Math.ceil((sim.endsAt - Date.now()) / 1000)} s left`
-    : sim
-      ? 'simulated data'
-      : fetchedSource(lastFetch, lastUnconfirmed, now);
-  const click = sim?.endsAt ? 'end the preview' : sim ? 'restart' : 'refresh';
+  const source = preview
+    ? `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left`
+    : fetchedSource(lastFetch, lastUnconfirmed, now);
+  const click = preview ? 'end the preview' : 'refresh';
 
   states.forEach((st, i) => {
     const item = statusItems[i];
@@ -476,7 +399,7 @@ function render(): void {
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
     // The warning marks usage that may be out of date. Each item gets it: the user may hide either.
-    item.text = `${sim ? '$(beaker) ' : ''}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
+    item.text = `${preview ? '$(beaker) ' : ''}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
     const pace =
@@ -494,7 +417,7 @@ function render(): void {
     item.show();
   });
 
-  const fetchedAt = sim || !lastFetch ? null : lastFetch;
+  const fetchedAt = preview || !lastFetch ? null : lastFetch;
   if (view)
     void view.webview.postMessage({
       design: viewDesign(cfg('view.design')),
@@ -559,10 +482,10 @@ function viewPage(webview: vscode.Webview): string {
 }
 
 // ---------- lifecycle ----------
-/** Elapsed-time % moves without network; in a simulation, the usage moves too. */
+/** Elapsed-time % moves without network; in a preview, the usage moves too. */
 function startTicking(): void {
   clearInterval(tickTimer);
-  tickTimer = setInterval(render, sim ? SIM_TICK_MS : TICK_MS);
+  tickTimer = setInterval(render, preview ? PREVIEW_TICK_MS : TICK_MS);
 }
 
 /**
@@ -618,15 +541,12 @@ function createStatusItems(): void {
 
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
-  devSim = devSimulation(context);
-  sim = devSim;
   createStatusItems();
 
   context.subscriptions.push(
     { dispose: () => statusItems.forEach((it) => it.dispose()) },
     vscode.commands.registerCommand('claudeUsage.refresh', () => {
-      if (sim?.endsAt) return stopPreview();
-      if (sim) sim.start = Date.now(); // restart the development simulation
+      if (preview) return stopPreview();
       return fetchUsage(true);
     }),
     vscode.commands.registerCommand('claudeUsage.preview', startPreview),
