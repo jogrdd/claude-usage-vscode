@@ -53,6 +53,10 @@
         "title": "Claude Usage: Show details of the last failure"
       },
       {
+        "command": "claudeUsage.showRequestLog",
+        "title": "Claude Usage: Show request log"
+      },
+      {
         "command": "claudeUsage.testProxy.chooseScenario",
         "title": "Claude Usage (test proxy): Choose scenario"
       },

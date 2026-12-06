@@ -24,6 +24,7 @@ import { SharedCache, sharedFetch } from './sharedCache';
 import type { SharedState } from './sharedCache';
 import { USAGE_ARGS, commandLine, readUsage, stderrMessage } from './cliUsage';
 import type { Attempt, ClaudeRun, Reading } from './cliUsage';
+import { entryLine, entryText, entryTime } from './requestLog';
 import {
   DEFAULT_SETTINGS,
   answerDelay,
@@ -389,6 +390,29 @@ async function showLastError(): Promise<void> {
   await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true });
 }
 
+/** Scheme of the read-only documents that show an entry of the request log. */
+const LOG_SCHEME = 'claude-usage-log';
+/** Text of the log documents opened, by URI. */
+const logTexts = new Map<string, string>();
+
+/** Lists the last requests, newest first, and opens the one picked. */
+async function showRequestLog(): Promise<void> {
+  const entries = shared.log.list();
+  if (!entries.length) {
+    void vscode.window.showInformationMessage('Claude Usage: no request recorded.');
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    entries.map((entry) => ({ label: entryLine(entry), entry })),
+    { title: 'Claude Usage: last requests, newest first (times in UTC)' },
+  );
+  if (!picked) return;
+  const time = new Date(entryTime(picked.entry)).toISOString();
+  const uri = vscode.Uri.from({ scheme: LOG_SCHEME, path: `/Request ${time}.txt` });
+  logTexts.set(uri.toString(), entryText(picked.entry));
+  await vscode.window.showTextDocument(uri, { preview: true });
+}
+
 /** The error, with the time left before the next request while the pause after failures lasts. */
 function errorText(now = Date.now()): string | null {
   const wait = lastState && lastState.error === lastError ? lastState.backoffUntil - now : 0;
@@ -592,6 +616,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('claudeUsage.preview', startPreview),
     vscode.commands.registerCommand('claudeUsage.chooseBarStyle', chooseBarStyle),
     vscode.commands.registerCommand(SHOW_ERROR_COMMAND, showLastError),
+    vscode.commands.registerCommand('claudeUsage.showRequestLog', showRequestLog),
+    vscode.workspace.registerTextDocumentContentProvider(LOG_SCHEME, {
+      provideTextDocumentContent: (uri) => logTexts.get(uri.toString()) ?? '',
+    }),
     vscode.window.registerWebviewViewProvider('claudeUsage.view', {
       resolveWebviewView(v) {
         view = v;

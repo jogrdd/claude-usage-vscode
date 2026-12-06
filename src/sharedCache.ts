@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { errorReport } from './cliUsage.ts';
 import type { Attempt, Reading } from './cliUsage.ts';
 import { writeAtomic } from './atomicFile.ts';
+import { RequestLog, runEntry } from './requestLog.ts';
 import type { UsageData } from './usage';
 
 /** The outcome of the last request, as every window shows it. */
@@ -149,6 +150,8 @@ export class SharedCache {
   readonly file: string;
   /** What Claude Code printed the last time the usage could not be read, for the user to see. */
   readonly errorFile: string;
+  /** The last requests, whatever their outcome. */
+  readonly log: RequestLog;
   private readonly lock: string;
   private held = false;
 
@@ -156,6 +159,7 @@ export class SharedCache {
     this.file = path.join(dir, 'usage-cache.json');
     this.errorFile = path.join(dir, 'last-error.txt');
     this.lock = path.join(dir, 'usage-cache.lock');
+    this.log = new RequestLog(path.join(dir, 'request-log'));
     try {
       fs.mkdirSync(dir, { recursive: true });
     } catch {
@@ -179,7 +183,7 @@ export class SharedCache {
     writeAtomic(this.errorFile, text);
   }
 
-  /** Deletes the state, the lock and the error report, and nothing else in the folder. */
+  /** Deletes the state, the lock, the error report and the log, and nothing else in the folder. */
   clear(): void {
     for (const file of [this.file, this.lock, this.errorFile])
       try {
@@ -187,6 +191,7 @@ export class SharedCache {
       } catch {
         /* already gone */
       }
+    this.log.clear();
     this.held = false;
   }
 
@@ -248,20 +253,34 @@ export interface SharedFetchOptions {
  * `minAgeMs` (or in a pause after failures, unless forced), and only by the window that takes
  * the lock. Returns the state to show, or null when another window's request is running: that
  * window writes the result, which the others read when the state file changes.
+ *
+ * Every request is logged, and so is a forced one that makes none; an automatic check that
+ * makes none is not.
  */
 export async function sharedFetch(
   cache: SharedCache,
   host: SharedFetchHost,
   { force, minAgeMs, baseMs, now }: SharedFetchOptions,
 ): Promise<SharedState | null> {
+  /** A state that spares the request; forced, the request is logged as ignored. */
+  const skip = (state: SharedState): SharedState => {
+    // Forced, only the age of the state spares the request, not a pause after failures.
+    if (force)
+      cache.log.add({ type: 'ignored', at: now, reason: 'recent', requestAt: state.attemptAt });
+    return state;
+  };
   let state = host.readState();
-  if (isFresh(state, minAgeMs, force, now) && state) return state;
-  if (!cache.tryLock(now)) return null;
+  if (isFresh(state, minAgeMs, force, now) && state) return skip(state);
+  if (!cache.tryLock(now)) {
+    if (force) cache.log.add({ type: 'ignored', at: now, reason: 'running' });
+    return null;
+  }
   try {
     // That window may have finished between the read and the lock.
     state = host.readState();
-    if (isFresh(state, minAgeMs, force, now) && state) return state;
+    if (isFresh(state, minAgeMs, force, now) && state) return skip(state);
     const attempt = await host.attempt();
+    cache.log.add(runEntry(attempt));
     const { outcome } = attempt;
     // Whatever the cause (Claude Code missing, signed out, rate limited, a report worded
     // differently…), each failure in a row makes every window wait longer before the next try.

@@ -40,7 +40,7 @@ export function commandLine(bin: string): string {
 }
 
 /** The lines that show how a run ended and everything it printed. */
-export function runLines(run: ClaudeRun): string[] {
+export function runLines(run: Omit<ClaudeRun, 'endedAt'>): string[] {
   const lines = [`Exit:    ${run.signal ? `signal ${run.signal}` : `code ${run.code}`}`];
   // The report's text, with its line breaks, which the JSON escapes.
   const result = resultMessage(run.stdout)?.result;

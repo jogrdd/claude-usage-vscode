@@ -136,4 +136,81 @@ describe('sharedFetch', () => {
     assert.equal(attempts, 1);
     assert.deepEqual(next?.data, usage);
   });
+
+  describe('log', () => {
+    const FORCED = { force: true, minAgeMs: 15_000 };
+
+    it('adds the run of a request that read usage', async () => {
+      await sharedFetch(cache, host(success), options());
+      assert.deepEqual(cache.log.list(), [
+        {
+          type: 'run',
+          startedAt: NOW,
+          endedAt: NOW + 800,
+          command: 'claude -p /usage',
+          outcome: { kind: 'fresh', ageSeconds: null, data: usage },
+          run: { code: 0, signal: null, stdout: '{}', stderr: '' },
+        },
+      ]);
+    });
+
+    it('adds the run of a request that failed', async () => {
+      await sharedFetch(cache, host(notFound), options());
+      assert.deepEqual(cache.log.list(), [
+        {
+          type: 'run',
+          startedAt: NOW,
+          endedAt: NOW + 5,
+          command: 'claude -p /usage',
+          outcome: { kind: 'failed', error: 'Claude Code not found on the PATH.' },
+        },
+      ]);
+    });
+
+    it("adds a forced request ignored while another window's request runs", async () => {
+      assert.equal(new SharedCache(dir).tryLock(NOW), true);
+      await sharedFetch(cache, host(success), options(FORCED));
+      assert.equal(attempts, 0);
+      assert.deepEqual(cache.log.list(), [{ type: 'ignored', at: NOW, reason: 'running' }]);
+    });
+
+    it('adds a forced request ignored after a recent one, with its time', async () => {
+      cache.write(state({ attemptAt: NOW - 5000 }));
+      await sharedFetch(cache, host(success), options(FORCED));
+      assert.equal(attempts, 0);
+      assert.deepEqual(cache.log.list(), [
+        { type: 'ignored', at: NOW, reason: 'recent', requestAt: NOW - 5000 },
+      ]);
+    });
+
+    it("adds a forced request ignored after another window's result written meanwhile", async () => {
+      let reads = 0;
+      const racing = {
+        readState: () => (reads++ === 0 ? state() : state({ attemptAt: NOW - 1000 })),
+        attempt: host(success).attempt,
+      };
+      await sharedFetch(cache, racing, options(FORCED));
+      assert.deepEqual(cache.log.list(), [
+        { type: 'ignored', at: NOW, reason: 'recent', requestAt: NOW - 1000 },
+      ]);
+    });
+
+    it('adds nothing for automatic checks that make no request', async () => {
+      cache.write(state({ attemptAt: NOW - MIN }));
+      await sharedFetch(cache, host(success), options());
+      cache.write(state({ error: 'HTTP 500', backoffUntil: NOW + MIN, failureCount: 1 }));
+      await sharedFetch(cache, host(success), options());
+      cache.write(state());
+      assert.equal(new SharedCache(dir).tryLock(NOW), true);
+      await sharedFetch(cache, host(success), options());
+      assert.equal(attempts, 0);
+      assert.deepEqual(cache.log.list(), []);
+    });
+
+    it('is emptied with the shared state', async () => {
+      await sharedFetch(cache, host(success), options());
+      cache.clear();
+      assert.deepEqual(new SharedCache(dir).log.list(), []);
+    });
+  });
 });
