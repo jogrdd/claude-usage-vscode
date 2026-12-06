@@ -50,7 +50,8 @@ describe('scenarioRun', () => {
         seven_day: { utilization: 6, resets_at: '2026-12-10T15:18:00.000Z' },
       },
       fetchedAt: END,
-      confirmed: true,
+      kind: 'fresh',
+      ageSeconds: null,
     });
   });
 
@@ -63,13 +64,15 @@ describe('scenarioRun', () => {
   it('dates a snapshot 37 s before the end of the run', () => {
     const r = read('snapshot');
     assert.equal(r.fetchedAt, END - 37_000);
-    assert.equal(r.confirmed, true);
+    assert.equal(r.kind, 'snapshot');
+    assert.equal(r.ageSeconds, 37);
   });
 
   it('dates a snapshot without age at the end of the run', () => {
     const r = read('snapshotNoAge');
     assert.equal(r.fetchedAt, END);
-    assert.equal(r.confirmed, true);
+    assert.equal(r.kind, 'snapshot');
+    assert.equal(r.ageSeconds, null);
   });
 
   it('fails with the fixed sentence when the endpoint failed or answered without usage', () => {
@@ -81,7 +84,7 @@ describe('scenarioRun', () => {
   it('reads a silent log as unconfirmed usage', () => {
     const r = read('silentLog');
     assert.equal(r.fetchedAt, END);
-    assert.equal(r.confirmed, false);
+    assert.equal(r.kind, 'unconfirmed');
   });
 
   it('exits with code 1 and the unknown option as an old Claude Code does', () => {

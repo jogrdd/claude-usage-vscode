@@ -20,10 +20,10 @@ import {
   windowState,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData } from './usage';
-import { SharedCache, isFresh, nextState } from './sharedCache';
+import { SharedCache, sharedFetch } from './sharedCache';
 import type { SharedState } from './sharedCache';
-import { USAGE_ARGS, readUsage, resultMessage, stderrMessage } from './cliUsage';
-import type { ClaudeRun, Reading } from './cliUsage';
+import { USAGE_ARGS, commandLine, readUsage, stderrMessage } from './cliUsage';
+import type { Attempt, ClaudeRun, Reading } from './cliUsage';
 import {
   DEFAULT_SETTINGS,
   answerDelay,
@@ -72,8 +72,8 @@ let lastFetch = 0;
 let lastUnconfirmed = false;
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
-/** Shared with the other windows; unset only if the extension storage cannot be used. */
-let shared: SharedCache | undefined;
+/** Shared with the other windows; set by openShared() at activation. */
+let shared!: SharedCache;
 /** Stops watching the shared file. */
 let unwatch: (() => void) | undefined;
 /** Last state this window wrote or read, used when the shared file is missing. */
@@ -187,27 +187,6 @@ function usageFrom(run: ClaudeRun): Reading {
   return readUsage(run.stdout, run.stderr, run.endedAt);
 }
 
-/** The contents of the error file: the error, the command and everything it printed. */
-function errorReport(bin: string, error: string, at: number, run?: ClaudeRun): string {
-  const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
-  const lines = [
-    'Claude Usage could not read the usage from Claude Code.',
-    '',
-    `Time:    ${new Date(at).toISOString()}`,
-    `Command: ${[bin, ...USAGE_ARGS].map(quote).join(' ')}`,
-    `Error:   ${error}`,
-  ];
-  if (run) {
-    lines.push(`Exit:    ${run.signal ? `signal ${run.signal}` : `code ${run.code}`}`);
-    // The report's text, with its line breaks, which the JSON escapes.
-    const result = resultMessage(run.stdout)?.result;
-    if (typeof result === 'string') lines.push('', '--- Report ---', result.trimEnd());
-    lines.push('', '--- Standard output ---', run.stdout.trimEnd() || '(empty)');
-    lines.push('', '--- Standard error ---', run.stderr.trimEnd() || '(empty)');
-  }
-  return lines.join('\n') + '\n';
-}
-
 /** Runs every window through one simulated cycle, then shows the real usage again. */
 function startPreview(): void {
   const start = Date.now();
@@ -231,7 +210,7 @@ function pollMs(): number {
 }
 
 function readState(): SharedState | null {
-  return shared?.read() ?? lastState;
+  return shared.read() ?? lastState;
 }
 
 function adopt(state: SharedState): void {
@@ -248,50 +227,33 @@ function adopt(state: SharedState): void {
  * by the window that takes the lock. The others get the result when the state file changes.
  */
 async function fetchUsage(force = false): Promise<void> {
-  const minAge = force ? FORCED_MIN_AGE_MS : pollMs();
-  let state = readState();
-  if (isFresh(state, minAge, force) && state) {
-    adopt(state);
-    return render();
-  }
-  if (shared && !shared.tryLock()) return; // another window is making the request
-  try {
-    // That window may have finished between the read and the lock.
-    state = readState();
-    if (isFresh(state, minAge, force) && state) {
-      adopt(state);
-      return render();
-    }
-    const next = await request(state);
-    shared?.write(next);
-    adopt(next);
-  } finally {
-    shared?.unlock();
-  }
+  const baseMs = pollMs();
+  const minAgeMs = force ? FORCED_MIN_AGE_MS : baseMs;
+  const host = { readState, attempt };
+  const state = await sharedFetch(shared, host, { force, minAgeMs, baseMs, now: Date.now() });
+  if (!state) return;
+  adopt(state);
   render();
 }
 
-/** Asks Claude Code for the usage; a failure keeps the usage of `prev`. */
-async function request(prev: SharedState | null): Promise<SharedState> {
-  const now = Date.now();
+/** Asks Claude Code for the usage, or the test proxy in the development host. */
+async function attempt(): Promise<Attempt> {
+  const startedAt = Date.now();
   const bin = claudeBinary();
+  const command = commandLine(bin);
   let run: ClaudeRun | undefined;
   try {
     run = await runUsage(bin);
-    return nextState(prev, usageFrom(run), now, pollMs());
+    return { startedAt, endedAt: run.endedAt, command, run, outcome: usageFrom(run) };
   } catch (e) {
-    // Whatever the cause (Claude Code missing, signed out, rate limited, a report worded
-    // differently…), each failure in a row makes every window wait longer before the next try.
-    // The wait is added when rendering, as a countdown: see errorText().
-    const error = (e as Error).message;
-    shared?.writeError(errorReport(bin, error, now, run));
-    return nextState(prev, { error }, now, pollMs());
+    const outcome = { error: (e as Error).message };
+    return { startedAt, endedAt: run?.endedAt ?? Date.now(), command, run, outcome };
   }
 }
 
 /** Shows at once what another window received. */
 function onSharedChange(): void {
-  const state = shared?.read();
+  const state = shared.read();
   if (!state) return;
   adopt(state);
   render();
@@ -315,7 +277,7 @@ function startOver(): void {
  * when they see the new reset time in the proxy's settings.
  */
 function resetTestingEnvironment(): void {
-  shared?.clear();
+  shared.clear();
   knownResetAt = new Date().toISOString();
   writeSettings(devDir(), { ...DEFAULT_SETTINGS, resetAt: knownResetAt });
   startOver();
@@ -419,8 +381,8 @@ function tooltip(markdown: string): vscode.MarkdownString {
 
 /** Opens what Claude Code printed the last time the usage could not be read. */
 async function showLastError(): Promise<void> {
-  const file = shared?.errorFile;
-  if (!file || !fs.existsSync(file)) {
+  const file = shared.errorFile;
+  if (!fs.existsSync(file)) {
     void vscode.window.showInformationMessage('Claude Usage: no failure recorded.');
     return;
   }

@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   USAGE_ARGS,
+  commandLine,
+  errorReport,
   parseReset,
   parseUsageText,
   readUsage,
@@ -158,7 +160,8 @@ describe('readUsage', () => {
         seven_day: { utilization: 6, resets_at: iso('2026-12-10T23:00:00Z') },
       },
       fetchedAt: at('15:18:07'),
-      confirmed: true,
+      kind: 'fresh',
+      ageSeconds: null,
     });
   });
 
@@ -169,7 +172,8 @@ describe('readUsage', () => {
       at('14:53:01'),
     );
     assert.equal(r.fetchedAt, at('14:52:24'));
-    assert.equal(r.confirmed, true);
+    assert.equal(r.kind, 'snapshot');
+    assert.equal(r.ageSeconds, 37);
   });
 
   it('dates a snapshot without a readable age at the end of the run', () => {
@@ -179,7 +183,8 @@ describe('readUsage', () => {
     ]) {
       const r = readUsage(SUCCESS, log(line), at('14:53:01'));
       assert.equal(r.fetchedAt, at('14:53:01'), line);
-      assert.equal(r.confirmed, true, line);
+      assert.equal(r.kind, 'snapshot', line);
+      assert.equal(r.ageSeconds, null, line);
     }
   });
 
@@ -187,7 +192,7 @@ describe('readUsage', () => {
     for (const stderr of ['', log('Org fast mode: disabled')]) {
       const r = readUsage(SUCCESS, stderr, at('15:18:07'));
       assert.equal(r.fetchedAt, at('15:18:07'));
-      assert.equal(r.confirmed, false);
+      assert.equal(r.kind, 'unconfirmed');
     }
   });
 
@@ -197,7 +202,7 @@ describe('readUsage', () => {
       log('[usage] fetchUtilization: 200 (cached=false) after 2 attempts'),
       at('15:18:07'),
     );
-    assert.equal(r.confirmed, true);
+    assert.equal(r.kind, 'fresh');
   });
 
   it('fails with a fixed message when the endpoint failed and the report holds saved usage', () => {
@@ -299,5 +304,76 @@ describe('resultMessage', () => {
     assert.equal(resultMessage('no json here'), null);
     assert.equal(resultMessage('{"result":'), null);
     assert.equal(resultMessage('{} trailing'), null);
+  });
+});
+
+describe('commandLine', () => {
+  it('quotes the arguments that hold spaces, quotes or braces', () => {
+    assert.equal(
+      commandLine('/opt/claude code/claude'),
+      `'/opt/claude code/claude' -p /usage --output-format json --no-session-persistence ` +
+        `--strict-mcp-config --settings '{"disableAllHooks":true}' --debug-to-stderr`,
+    );
+  });
+});
+
+describe('errorReport', () => {
+  const AT = Date.parse('2026-12-04T15:18:05.000Z');
+
+  it('holds the time, command, error, exit, report and both outputs of a run', () => {
+    const stdout = output('Current session: 4% used\nCurrent week: 6% used\n');
+    const run = { code: 0, signal: null, stdout, stderr: 'debug line\n', endedAt: AT + 900 };
+    assert.equal(
+      errorReport('claude -p /usage', 'Claude Code could not refresh the usage.', AT, run),
+      `Claude Usage could not read the usage from Claude Code.
+
+Time:    2026-12-04T15:18:05.000Z
+Command: claude -p /usage
+Error:   Claude Code could not refresh the usage.
+Exit:    code 0
+
+--- Report ---
+Current session: 4% used
+Current week: 6% used
+
+--- Standard output ---
+${stdout}
+
+--- Standard error ---
+debug line
+`,
+    );
+  });
+
+  it('names the signal of a killed run and marks empty outputs', () => {
+    const run = { code: null, signal: 'SIGTERM' as const, stdout: '', stderr: '', endedAt: AT };
+    assert.equal(
+      errorReport('claude', 'Claude Code /usage timed out.', AT, run),
+      `Claude Usage could not read the usage from Claude Code.
+
+Time:    2026-12-04T15:18:05.000Z
+Command: claude
+Error:   Claude Code /usage timed out.
+Exit:    signal SIGTERM
+
+--- Standard output ---
+(empty)
+
+--- Standard error ---
+(empty)
+`,
+    );
+  });
+
+  it('has neither exit nor output when the command could not be started', () => {
+    assert.equal(
+      errorReport('claude', 'Claude Code not found on the PATH.', AT),
+      `Claude Usage could not read the usage from Claude Code.
+
+Time:    2026-12-04T15:18:05.000Z
+Command: claude
+Error:   Claude Code not found on the PATH.
+`,
+    );
   });
 });

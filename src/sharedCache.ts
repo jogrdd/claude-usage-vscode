@@ -1,9 +1,10 @@
 // State shared by the VS Code windows that use the same Claude config folder, so that they ask
 // Claude Code for the usage once per interval between them instead of once each.
-import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { Reading } from './cliUsage';
+import { errorReport } from './cliUsage.ts';
+import type { Attempt, Reading } from './cliUsage.ts';
+import { writeAtomic } from './atomicFile.ts';
 import type { UsageData } from './usage';
 
 /** The outcome of the last request, as every window shows it. */
@@ -68,31 +69,11 @@ export function nextState(
     attemptAt,
     data: outcome.data,
     dataAt: Math.max(dataAt, outcome.fetchedAt),
-    dataUnconfirmed: !outcome.confirmed,
+    dataUnconfirmed: outcome.kind === 'unconfirmed',
     error: null,
     backoffUntil: 0,
     failureCount: 0,
   };
-}
-
-/**
- * Writes through a temporary file, so that no window ever reads half a file, creating the folder
- * if needed. Fails quietly.
- */
-export function writeAtomic(file: string, content: string): void {
-  // Random, not the pid: windows in different containers can have the same pid.
-  const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(tmp, content);
-    fs.renameSync(tmp, file);
-  } catch {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* nothing to clean up */
-    }
-  }
 }
 
 /** A lock older than this was left by a window that closed during its request. */
@@ -241,5 +222,55 @@ export class SharedCache {
     } catch {
       /* already gone */
     }
+  }
+}
+
+/** What sharedFetch() needs from the window it runs in. */
+export interface SharedFetchHost {
+  /** The shared state, or this window's last one when the shared file cannot be read. */
+  readState(): SharedState | null;
+  /** Asks Claude Code for the usage, writing nothing; never rejects. */
+  attempt(): Promise<Attempt>;
+}
+
+export interface SharedFetchOptions {
+  /** Asked by the user: ignores the pause after failures. */
+  force: boolean;
+  /** A state younger than this spares the request. */
+  minAgeMs: number;
+  /** The poll interval, which the pause after failures starts from. */
+  baseMs: number;
+  now: number;
+}
+
+/**
+ * Brings the shared usage up to date: the request is made only when the state is older than
+ * `minAgeMs` (or in a pause after failures, unless forced), and only by the window that takes
+ * the lock. Returns the state to show, or null when another window's request is running: that
+ * window writes the result, which the others read when the state file changes.
+ */
+export async function sharedFetch(
+  cache: SharedCache,
+  host: SharedFetchHost,
+  { force, minAgeMs, baseMs, now }: SharedFetchOptions,
+): Promise<SharedState | null> {
+  let state = host.readState();
+  if (isFresh(state, minAgeMs, force, now) && state) return state;
+  if (!cache.tryLock(now)) return null;
+  try {
+    // That window may have finished between the read and the lock.
+    state = host.readState();
+    if (isFresh(state, minAgeMs, force, now) && state) return state;
+    const attempt = await host.attempt();
+    const { outcome } = attempt;
+    // Whatever the cause (Claude Code missing, signed out, rate limited, a report worded
+    // differently…), each failure in a row makes every window wait longer before the next try.
+    if ('error' in outcome)
+      cache.writeError(errorReport(attempt.command, outcome.error, attempt.startedAt, attempt.run));
+    const next = nextState(state, outcome, attempt.startedAt, baseMs);
+    cache.write(next);
+    return next;
+  } finally {
+    cache.unlock();
   }
 }

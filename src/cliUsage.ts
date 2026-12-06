@@ -33,6 +33,39 @@ export interface ClaudeRun {
   endedAt: number;
 }
 
+/** The command line that runs `bin` with USAGE_ARGS, arguments quoted as a shell needs them. */
+export function commandLine(bin: string): string {
+  const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
+  return [bin, ...USAGE_ARGS].map(quote).join(' ');
+}
+
+/** The lines that show how a run ended and everything it printed. */
+export function runLines(run: ClaudeRun): string[] {
+  const lines = [`Exit:    ${run.signal ? `signal ${run.signal}` : `code ${run.code}`}`];
+  // The report's text, with its line breaks, which the JSON escapes.
+  const result = resultMessage(run.stdout)?.result;
+  if (typeof result === 'string') lines.push('', '--- Report ---', result.trimEnd());
+  lines.push('', '--- Standard output ---', run.stdout.trimEnd() || '(empty)');
+  lines.push('', '--- Standard error ---', run.stderr.trimEnd() || '(empty)');
+  return lines;
+}
+
+/**
+ * The report of a request that read no usage: the error, the command and, when it ran,
+ * everything it printed.
+ */
+export function errorReport(command: string, error: string, at: number, run?: ClaudeRun): string {
+  const lines = [
+    'Claude Usage could not read the usage from Claude Code.',
+    '',
+    `Time:    ${new Date(at).toISOString()}`,
+    `Command: ${command}`,
+    `Error:   ${error}`,
+  ];
+  if (run) lines.push(...runLines(run));
+  return lines.join('\n') + '\n';
+}
+
 /** A line of Claude Code's debug log, e.g. `2026-12-06T15:55:08.692Z [DEBUG] …`. */
 const DEBUG_LINE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[[A-Z]+\] /;
 
@@ -109,8 +142,21 @@ export interface Reading {
   data: UsageData;
   /** When the usage was read from the endpoint, at the latest (epoch ms). */
   fetchedAt: number;
-  /** False when the debug log does not tell whether the usage was read during the run. */
-  confirmed: boolean;
+  /** What the debug log says about where the usage comes from (see LogKind). */
+  kind: Exclude<LogKind, 'failed'>;
+  /** Age of a snapshot when the log gives it, else null. */
+  ageSeconds: number | null;
+}
+
+/** One request for the usage: when it ran, what it ran and what came of it. */
+export interface Attempt {
+  startedAt: number;
+  endedAt: number;
+  /** The command line, as the error report shows it. */
+  command: string;
+  /** What the command printed; absent when it could not be started. */
+  run?: ClaudeRun;
+  outcome: Reading | { error: string };
 }
 
 /**
@@ -149,7 +195,8 @@ export function readUsage(stdout: string, stderr: string, endedAt: number): Read
   return {
     data,
     fetchedAt: endedAt - (log.ageSeconds ?? 0) * 1000,
-    confirmed: log.kind !== 'unconfirmed',
+    kind: log.kind,
+    ageSeconds: log.ageSeconds,
   };
 }
 

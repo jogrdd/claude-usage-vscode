@@ -73,7 +73,12 @@ describe('nextState', () => {
 
   it('adopts the usage read, with the time it was read, and ends a run of failures', () => {
     const prev = state({ error: 'HTTP 500', failureCount: 2, backoffUntil: LATER + MIN });
-    const reading = { data: usage, fetchedAt: LATER - 37_000, confirmed: true };
+    const reading = {
+      data: usage,
+      fetchedAt: LATER - 37_000,
+      kind: 'snapshot' as const,
+      ageSeconds: 37,
+    };
     assert.deepEqual(nextState(prev, reading, LATER - 40_000, 2 * MIN), {
       attemptAt: LATER - 40_000,
       data: usage,
@@ -87,19 +92,34 @@ describe('nextState', () => {
 
   it('never moves the time of the usage back', () => {
     const prev = state({ dataAt: NOW + 10_000 });
-    const reading = { data: usage, fetchedAt: NOW - 10_000, confirmed: true };
+    const reading = {
+      data: usage,
+      fetchedAt: NOW - 10_000,
+      kind: 'fresh' as const,
+      ageSeconds: null,
+    };
     const next = nextState(prev, reading, NOW, 2 * MIN);
     assert.equal(next.dataAt, NOW + 10_000);
     assert.deepEqual(next.data, usage);
   });
 
   it('marks usage the log could not confirm until a confirmed reading', () => {
-    const unconfirmed = { data: usage, fetchedAt: NOW, confirmed: false };
+    const unconfirmed = {
+      data: usage,
+      fetchedAt: NOW,
+      kind: 'unconfirmed' as const,
+      ageSeconds: null,
+    };
     const marked = nextState(state(), unconfirmed, NOW, 2 * MIN);
     assert.equal(marked.dataUnconfirmed, true);
     const failed = nextState(marked, { error: 'HTTP 500' }, LATER, 2 * MIN);
     assert.equal(failed.dataUnconfirmed, true);
-    const confirmed = { data: usage, fetchedAt: LATER + MIN, confirmed: true };
+    const confirmed = {
+      data: usage,
+      fetchedAt: LATER + MIN,
+      kind: 'fresh' as const,
+      ageSeconds: null,
+    };
     assert.equal(nextState(failed, confirmed, LATER + MIN, 2 * MIN).dataUnconfirmed, false);
   });
 

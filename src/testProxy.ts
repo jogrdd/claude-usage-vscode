@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { zonedTime } from './cliUsage.ts';
 import type { ClaudeRun } from './cliUsage.ts';
-import { writeAtomic } from './sharedCache.ts';
+import { writeAtomic } from './atomicFile.ts';
 
 /** The scenarios the proxy can answer with, in the order they are offered. */
 export const SCENARIOS = [
