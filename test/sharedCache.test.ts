@@ -223,4 +223,16 @@ describe('SharedCache', () => {
     utimesSync(join(dir, 'usage-cache.lock'), old, old);
     assert.equal(new SharedCache(dir).tryLock(), true);
   });
+
+  it('clears its state, lock and error report, and keeps the other files of the folder', () => {
+    const cache = new SharedCache(dir);
+    cache.write(state());
+    cache.writeError('failed');
+    assert.equal(cache.tryLock(), true);
+    writeFileSync(join(dir, 'custom-scenario.stdout'), 'kept');
+    cache.clear();
+    assert.deepEqual(readdirSync(dir), ['custom-scenario.stdout']);
+    assert.equal(cache.read(), null);
+    assert.equal(new SharedCache(dir).tryLock(), true);
+  });
 });

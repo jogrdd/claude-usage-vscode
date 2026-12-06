@@ -23,7 +23,17 @@ import type { Level, StatusParts, Thresholds, UsageData } from './usage';
 import { SharedCache, isFresh, nextState } from './sharedCache';
 import type { SharedState } from './sharedCache';
 import { USAGE_ARGS, readUsage, resultMessage, stderrMessage } from './cliUsage';
-import type { Reading } from './cliUsage';
+import type { ClaudeRun, Reading } from './cliUsage';
+import {
+  DEFAULT_SETTINGS,
+  answerDelay,
+  readSettings,
+  scenarioLabel,
+  scenarioRun,
+  settingsFile,
+  writeSettings,
+} from './testProxy';
+import { registerTestProxyCommands } from './testProxyCommands';
 import { viewDesign } from './view';
 import type { ViewMessage } from './view';
 import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
@@ -76,6 +86,15 @@ interface Preview {
 let preview: Preview | undefined;
 /** Bar style shown while the user browses the styles, before they pick one. */
 let barStyleTrial: string | undefined;
+/**
+ * In the Extension Development Host, every /usage call goes to the test proxy, which answers
+ * with the scenario chosen through its commands (src/testProxy.ts) instead of running `claude`.
+ */
+let proxyOn = false;
+/** Runs `claude -p /usage`, or asks the test proxy; chosen at activation. */
+let runUsage: (bin: string) => Promise<ClaudeRun> = runClaudeUsage;
+/** The last reset of the testing environment this window started over from. */
+let knownResetAt: string | null = null;
 
 // ---------- helpers ----------
 const cfg = <T>(k: string): T | undefined =>
@@ -102,14 +121,8 @@ function claudeBinary(): string {
   return 'claude';
 }
 
-/** What `claude -p /usage` printed, and how it ended. */
-interface ClaudeRun {
-  code: number | null;
-  signal: NodeJS.Signals | null;
-  stdout: string;
-  stderr: string;
-  /** When the process ended (epoch ms). */
-  endedAt: number;
+function notFoundMessage(bin: string): string {
+  return `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`;
 }
 
 /** Runs `claude -p /usage`; rejects only if it cannot be started. */
@@ -129,9 +142,7 @@ function runClaudeUsage(bin: string): Promise<ClaudeRun> {
     child.on('error', (e: NodeJS.ErrnoException) =>
       reject(
         new Error(
-          e.code === 'ENOENT'
-            ? `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`
-            : `Cannot run Claude Code: ${e.message}`,
+          e.code === 'ENOENT' ? notFoundMessage(bin) : `Cannot run Claude Code: ${e.message}`,
         ),
       ),
     );
@@ -139,6 +150,27 @@ function runClaudeUsage(bin: string): Promise<ClaudeRun> {
       resolve({ code, signal, stdout: out, stderr: err, endedAt: Date.now() }),
     );
   });
+}
+
+/**
+ * The shared folder of the Extension Development Host, apart from the installed extension's.
+ * The test proxy keeps its settings there and reads the custom scenario's files from it.
+ */
+function devDir(): string {
+  return path.join(ctx.globalStorageUri.fsPath, 'development');
+}
+
+/** Answers as runClaudeUsage does, with the test proxy's scenario. */
+async function runTestProxy(bin: string): Promise<ClaudeRun> {
+  const settings = readSettings(devDir());
+  const { scenario } = settings;
+  if (scenario === 'passthrough') return runClaudeUsage(bin);
+  const callAt = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, answerDelay(Math.random())));
+  if (scenario === 'notFound') throw new Error(notFoundMessage(bin));
+  // Claude Code prints its times in the zone of the extension host, whose environment it gets.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return { ...scenarioRun(scenario, settings, callAt, zone, devDir()), endedAt: Date.now() };
 }
 
 /** The usage in what `claude -p /usage` printed. Throws an Error that says why there is none. */
@@ -242,7 +274,7 @@ async function request(prev: SharedState | null): Promise<SharedState> {
   const bin = claudeBinary();
   let run: ClaudeRun | undefined;
   try {
-    run = await runClaudeUsage(bin);
+    run = await runUsage(bin);
     return nextState(prev, usageFrom(run), now, pollMs());
   } catch (e) {
     // Whatever the cause (Claude Code missing, signed out, rate limited, a report worded
@@ -260,6 +292,38 @@ function onSharedChange(): void {
   if (!state) return;
   adopt(state);
   render();
+}
+
+/** Forgets the usage and the error, and reads the usage again, as at activation. */
+function startOver(): void {
+  openShared();
+  lastState = null;
+  lastData = null;
+  lastFetch = 0;
+  lastUnconfirmed = false;
+  lastError = null;
+  render();
+  void fetchUsage();
+}
+
+/**
+ * Deletes the files the extension wrote in the development host's folder, not the custom
+ * scenario's, restores the proxy's defaults, and starts over. The other windows start over
+ * when they see the new reset time in the proxy's settings.
+ */
+function resetTestingEnvironment(): void {
+  shared?.clear();
+  knownResetAt = new Date().toISOString();
+  writeSettings(devDir(), { ...DEFAULT_SETTINGS, resetAt: knownResetAt });
+  startOver();
+}
+
+/** Shows the scenario chosen in any window, and starts over after a reset in another one. */
+function onProxySettingsChange(): void {
+  const { resetAt } = readSettings(devDir());
+  if (resetAt === knownResetAt) return render();
+  knownResetAt = resetAt;
+  startOver();
 }
 
 function thresholds(): Thresholds {
@@ -384,22 +448,28 @@ function render(): void {
     ? `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left`
     : fetchedSource(lastFetch, lastUnconfirmed, now);
   const click = preview ? 'end the preview' : 'refresh';
+  const beaker = preview || proxyOn ? '$(beaker) ' : '';
+  const proxyLine = proxyOn
+    ? `\n\nTest proxy: ${mdText(scenarioLabel(readSettings(devDir()).scenario))}`
+    : '';
 
   states.forEach((st, i) => {
     const item = statusItems[i];
     if (!st) {
       // While the 5-hour session has no data, its item shows the loading or warning placeholder.
       if (i === 0 && placeholder) {
-        item.text = error ? '$(warning) Claude usage' : '$(sync~spin) Claude usage';
+        item.text = `${beaker}${error ? '$(warning)' : '$(sync~spin)'} Claude usage`;
         item.color = undefined;
-        item.tooltip = error ? tooltip(`⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}`) : 'Loading…';
+        item.tooltip = tooltip(
+          (error ? `⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}` : 'Loading…') + proxyLine,
+        );
         item.show();
       } else item.hide();
       return;
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
     // The warning marks usage that may be out of date. Each item gets it: the user may hide either.
-    item.text = `${preview ? '$(beaker) ' : ''}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
+    item.text = `${beaker}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
     const pace =
@@ -412,7 +482,8 @@ function render(): void {
         `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n` +
         `- Pace: ${pace}\n\n` +
         `_${source[0].toUpperCase()}${source.slice(1)} · click to ${click}_` +
-        (error ? `\n\n⚠ ${mdText(error)} · ${SHOW_ERROR_LINK}` : ''),
+        (error ? `\n\n⚠ ${mdText(error)} · ${SHOW_ERROR_LINK}` : '') +
+        proxyLine,
     );
     item.show();
   });
@@ -492,14 +563,16 @@ function startTicking(): void {
  * Opens the shared state in Claude Code's config folder, so that every window using the same
  * Claude login shares it, including windows of dev containers that mount the same Claude config
  * volume. Without that folder, uses the extension's storage, which only the windows of one
- * machine or container share.
+ * machine or container share. The development host uses a folder of its own.
  */
 function openShared(): void {
   unwatch?.();
   const config = claudeConfigDir();
-  const dir = fs.existsSync(config)
-    ? path.join(config, 'claude-usage-hpee5o')
-    : ctx.globalStorageUri.fsPath;
+  const dir = proxyOn
+    ? devDir()
+    : fs.existsSync(config)
+      ? path.join(config, 'claude-usage-hpee5o')
+      : ctx.globalStorageUri.fsPath;
   const cache = new SharedCache(dir);
   shared = cache;
   fs.watchFile(cache.file, { interval: 2000 }, onSharedChange);
@@ -541,6 +614,8 @@ function createStatusItems(): void {
 
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
+  proxyOn = context.extensionMode === vscode.ExtensionMode.Development;
+  runUsage = proxyOn ? runTestProxy : runClaudeUsage;
   createStatusItems();
 
   context.subscriptions.push(
@@ -593,6 +668,23 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     },
   );
+
+  if (proxyOn) {
+    // Lists the proxy's commands in the Command Palette.
+    void vscode.commands.executeCommand('setContext', 'claudeUsage.testProxy', true);
+    knownResetAt = readSettings(devDir()).resetAt;
+    const file = settingsFile(devDir());
+    fs.watchFile(file, { interval: 2000 }, onProxySettingsChange);
+    context.subscriptions.push(
+      { dispose: () => fs.unwatchFile(file) },
+      ...registerTestProxyCommands({
+        dir: devDir(),
+        zone: () => calendar().timeZone,
+        changed: render,
+        reset: resetTestingEnvironment,
+      }),
+    );
+  }
 
   openShared();
   startTicking();

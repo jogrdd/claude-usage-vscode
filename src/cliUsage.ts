@@ -23,6 +23,16 @@ export const USAGE_ARGS: readonly string[] = [
   '--debug-to-stderr',
 ];
 
+/** What `claude` run with USAGE_ARGS printed, and how it ended. */
+export interface ClaudeRun {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+  /** When the process ended (epoch ms). */
+  endedAt: number;
+}
+
 /** A line of Claude Code's debug log, e.g. `2026-12-06T15:55:08.692Z [DEBUG] …`. */
 const DEBUG_LINE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[[A-Z]+\] /;
 
@@ -247,8 +257,8 @@ function zoneParts(epoch: number, zone?: string) {
   };
 }
 
-/** Epoch ms of a wall-clock time in an IANA zone, or in this process's zone. */
-function zonedTime(
+/** Epoch ms of a wall-clock time (month 0–11) in an IANA zone, or in this process's zone. */
+export function zonedTime(
   y: number,
   mo: number,
   d: number,

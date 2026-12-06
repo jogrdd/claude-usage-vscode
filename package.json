@@ -51,8 +51,60 @@
       {
         "command": "claudeUsage.showLastError",
         "title": "Claude Usage: Show details of the last failure"
+      },
+      {
+        "command": "claudeUsage.testProxy.chooseScenario",
+        "title": "Claude Usage (test proxy): Choose scenario"
+      },
+      {
+        "command": "claudeUsage.testProxy.setSessionUsage",
+        "title": "Claude Usage (test proxy): Set session usage"
+      },
+      {
+        "command": "claudeUsage.testProxy.setWeeklyUsage",
+        "title": "Claude Usage (test proxy): Set weekly usage"
+      },
+      {
+        "command": "claudeUsage.testProxy.setSessionReset",
+        "title": "Claude Usage (test proxy): Set session reset"
+      },
+      {
+        "command": "claudeUsage.testProxy.setWeeklyReset",
+        "title": "Claude Usage (test proxy): Set weekly reset"
+      },
+      {
+        "command": "claudeUsage.testProxy.resetEnvironment",
+        "title": "Claude Usage (test proxy): Reset testing environment"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "claudeUsage.testProxy.chooseScenario",
+          "when": "claudeUsage.testProxy"
+        },
+        {
+          "command": "claudeUsage.testProxy.setSessionUsage",
+          "when": "claudeUsage.testProxy"
+        },
+        {
+          "command": "claudeUsage.testProxy.setWeeklyUsage",
+          "when": "claudeUsage.testProxy"
+        },
+        {
+          "command": "claudeUsage.testProxy.setSessionReset",
+          "when": "claudeUsage.testProxy"
+        },
+        {
+          "command": "claudeUsage.testProxy.setWeeklyReset",
+          "when": "claudeUsage.testProxy"
+        },
+        {
+          "command": "claudeUsage.testProxy.resetEnvironment",
+          "when": "claudeUsage.testProxy"
+        }
+      ]
+    },
     "viewsContainers": {
       "secondarySidebar": [
         {

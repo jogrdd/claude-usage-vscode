@@ -75,6 +75,26 @@ export function nextState(
   };
 }
 
+/**
+ * Writes through a temporary file, so that no window ever reads half a file, creating the folder
+ * if needed. Fails quietly.
+ */
+export function writeAtomic(file: string, content: string): void {
+  // Random, not the pid: windows in different containers can have the same pid.
+  const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, content);
+    fs.renameSync(tmp, file);
+  } catch {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* nothing to clean up */
+    }
+  }
+}
+
 /** A lock older than this was left by a window that closed during its request. */
 export const LOCK_STALE_MS = 30_000;
 
@@ -171,27 +191,22 @@ export class SharedCache {
   }
 
   write(state: SharedState): void {
-    this.writeAtomic(this.file, JSON.stringify(toFile(state), null, 2));
+    writeAtomic(this.file, JSON.stringify(toFile(state), null, 2));
   }
 
   writeError(text: string): void {
-    this.writeAtomic(this.errorFile, text);
+    writeAtomic(this.errorFile, text);
   }
 
-  /** Writes through a temporary file, so that no window ever reads half a file. */
-  private writeAtomic(file: string, content: string): void {
-    // Random, not the pid: windows in different containers can have the same pid.
-    const tmp = `${file}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    try {
-      fs.writeFileSync(tmp, content);
-      fs.renameSync(tmp, file);
-    } catch {
+  /** Deletes the state, the lock and the error report, and nothing else in the folder. */
+  clear(): void {
+    for (const file of [this.file, this.lock, this.errorFile])
       try {
-        fs.unlinkSync(tmp);
+        fs.unlinkSync(file);
       } catch {
-        /* nothing to clean up */
+        /* already gone */
       }
-    }
+    this.held = false;
   }
 
   /**
