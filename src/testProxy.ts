@@ -63,6 +63,8 @@ export interface ProxySettings {
   /** Reset time of each window (epoch ms); null for the default, `none` for no session reset. */
   sessionReset: number | 'none' | null;
   weeklyReset: number | null;
+  /** Seconds between usage requests, except in passthrough; null for the default. */
+  pollSeconds: number | null;
   /** When the testing environment was last reset: every window starts over when it changes. */
   resetAt: string | null;
 }
@@ -73,8 +75,12 @@ export const DEFAULT_SETTINGS: ProxySettings = {
   weeklyUsed: null,
   sessionReset: null,
   weeklyReset: null,
+  pollSeconds: null,
   resetAt: null,
 };
+
+const DEFAULT_POLL_SECONDS = 20;
+const MIN_POLL_SECONDS = 10;
 
 /** The files the proxy reads, in the development host's shared folder. */
 export const SETTINGS_FILE = 'test-proxy.json';
@@ -104,6 +110,12 @@ export function readSettings(dir: string): ProxySettings {
     weeklyUsed: percent(f.weeklyUsed),
     sessionReset: f.sessionReset === 'none' ? 'none' : time(f.sessionReset),
     weeklyReset: time(f.weeklyReset),
+    pollSeconds:
+      typeof f.pollSeconds === 'number' &&
+      Number.isInteger(f.pollSeconds) &&
+      f.pollSeconds >= MIN_POLL_SECONDS
+        ? f.pollSeconds
+        : null,
     resetAt: typeof f.resetAt === 'string' ? f.resetAt : null,
   };
 }
@@ -135,6 +147,14 @@ export function changeSettings(
   else if ('sessionUsed' in change && next.sessionReset === 'none')
     next.sessionReset = now + SESSION_MS;
   return next;
+}
+
+/**
+ * The seconds between usage requests the proxy sets; null in passthrough, where the extension's
+ * own setting applies as in use.
+ */
+export function proxyPollSeconds(s: ProxySettings): number | null {
+  return s.scenario === 'passthrough' ? null : (s.pollSeconds ?? DEFAULT_POLL_SECONDS);
 }
 
 /** Each answer but passthrough comes this long after the call, `random` being 0–1. */
@@ -279,6 +299,15 @@ export function parsePercent(text: string): Parsed<number | null> {
   if (!t) return { value: null };
   if (!/^\d+$/.test(t) || Number(t) > 100)
     return { error: 'A whole number from 0 to 100, or empty for the default.' };
+  return { value: Number(t) };
+}
+
+/** A poll interval typed by the user: whole seconds, 10 or more; empty for the default (null). */
+export function parsePollSeconds(text: string): Parsed<number | null> {
+  const t = text.trim();
+  if (!t) return { value: null };
+  if (!/^\d+$/.test(t) || Number(t) < MIN_POLL_SECONDS)
+    return { error: `Whole seconds, ${MIN_POLL_SECONDS} or more, or empty for the default.` };
   return { value: Number(t) };
 }
 

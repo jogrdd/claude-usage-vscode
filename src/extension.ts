@@ -27,6 +27,7 @@ import type { ClaudeRun, Reading } from './cliUsage';
 import {
   DEFAULT_SETTINGS,
   answerDelay,
+  proxyPollSeconds,
   readSettings,
   scenarioLabel,
   scenarioRun,
@@ -223,8 +224,10 @@ function stopPreview(): void {
   else void fetchUsage(true);
 }
 
+/** The time between usage requests: the test proxy's, except in passthrough, else the setting's. */
 function pollMs(): number {
-  return Math.max(30, cfg<number>('pollSeconds') || 120) * 1000;
+  const proxySeconds = proxyOn ? proxyPollSeconds(readSettings(devDir())) : null;
+  return (proxySeconds ?? Math.max(30, cfg<number>('pollSeconds') || 120)) * 1000;
 }
 
 function readState(): SharedState | null {

@@ -12,7 +12,9 @@ import {
   changeSettings,
   customRun,
   parsePercent,
+  parsePollSeconds,
   parseResetInput,
+  proxyPollSeconds,
   readSettings,
   resetInputText,
   scenarioRun,
@@ -253,6 +255,34 @@ describe('parsePercent', () => {
   });
 });
 
+describe('parsePollSeconds', () => {
+  it('reads whole seconds, 10 or more, and empty as the default', () => {
+    assert.deepEqual(parsePollSeconds(''), { value: null });
+    assert.deepEqual(parsePollSeconds('10'), { value: 10 });
+    assert.deepEqual(parsePollSeconds(' 60 '), { value: 60 });
+  });
+
+  it('refuses anything else', () => {
+    for (const t of ['5', '9', '12.5', 'abc', '-20']) assert.ok('error' in parsePollSeconds(t), t);
+  });
+});
+
+describe('proxyPollSeconds', () => {
+  it('requests every 20 s by default', () => {
+    assert.equal(proxyPollSeconds(settings()), 20);
+  });
+
+  it('requests at the interval set, in every scenario the proxy answers', () => {
+    assert.equal(proxyPollSeconds(settings({ pollSeconds: 60 })), 60);
+    assert.equal(proxyPollSeconds(settings({ scenario: 'endpointFailed', pollSeconds: 60 })), 60);
+    assert.equal(proxyPollSeconds(settings({ scenario: 'custom', pollSeconds: 60 })), 60);
+  });
+
+  it('sets no interval in passthrough', () => {
+    assert.equal(proxyPollSeconds(settings({ scenario: 'passthrough', pollSeconds: 60 })), null);
+  });
+});
+
 describe('parseResetInput', () => {
   const NOW = Date.parse('2026-12-06T15:00:00Z');
   const parse = (t: string, allowNone = true, zone = 'UTC') =>
@@ -311,6 +341,7 @@ describe('settings', () => {
       weeklyUsed: 0,
       sessionReset: 'none',
       weeklyReset: Date.parse('2026-12-08T17:00:00Z'),
+      pollSeconds: 60,
       resetAt: '2026-12-06T15:00:00.000Z',
     });
     writeSettings(dir, s);
@@ -333,8 +364,11 @@ describe('settings', () => {
         weeklyUsed: 30,
         sessionReset: 'soon',
         weeklyReset: 'none',
+        pollSeconds: 5,
       }),
     );
     assert.deepEqual(readSettings(dir), settings({ weeklyUsed: 30 }));
+    writeFileSync(settingsFile(dir), JSON.stringify({ pollSeconds: 'x' }));
+    assert.deepEqual(readSettings(dir), DEFAULT_SETTINGS);
   });
 });

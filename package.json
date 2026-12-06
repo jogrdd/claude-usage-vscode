@@ -73,6 +73,10 @@
         "title": "Claude Usage (test proxy): Set weekly reset"
       },
       {
+        "command": "claudeUsage.testProxy.setPollInterval",
+        "title": "Claude Usage (test proxy): Set poll interval"
+      },
+      {
         "command": "claudeUsage.testProxy.resetEnvironment",
         "title": "Claude Usage (test proxy): Reset testing environment"
       }
@@ -97,6 +101,10 @@
         },
         {
           "command": "claudeUsage.testProxy.setWeeklyReset",
+          "when": "claudeUsage.testProxy"
+        },
+        {
+          "command": "claudeUsage.testProxy.setPollInterval",
           "when": "claudeUsage.testProxy"
         },
         {

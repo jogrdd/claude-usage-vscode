@@ -31,7 +31,7 @@ To try a packaged build in your own VS Code: `code --install-extension claude-us
 
 ### Test proxy
 
-In the Extension Development Host, the extension does not run `claude`: a test proxy answers each `/usage` request, 0.5 to 1.5 s later, with the scenario chosen through **Claude Usage (test proxy): Choose scenario**. Everything after the run is the code that runs in use. A beaker icon in the status bar marks this mode, and the tooltip names the scenario. Choosing a scenario makes no request: click the status bar to make one.
+In the Extension Development Host, the extension does not run `claude`: a test proxy answers each `/usage` request, 0.5 to 1.5 s later, with the scenario chosen through **Claude Usage (test proxy): Choose scenario**. Everything after the run is the code that runs in use. A beaker icon in the status bar marks this mode, and the tooltip names the scenario. Choosing a scenario makes no request: click the status bar to make one. Except in passthrough, usage is requested every 20 s; **Set poll interval** changes it (whole seconds, 10 or more; empty for 20 s). Passthrough requests it at the `claudeUsage.pollSeconds` setting, as in use.
 
 | Scenario             | What the proxy answers                                                                       |
 | -------------------- | -------------------------------------------------------------------------------------------- |

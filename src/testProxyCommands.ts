@@ -6,6 +6,7 @@ import {
   SCENARIOS,
   changeSettings,
   parsePercent,
+  parsePollSeconds,
   parseResetInput,
   readSettings,
   resetInputText,
@@ -36,6 +37,7 @@ export function registerTestProxyCommands(host: TestProxyHost): vscode.Disposabl
     command('setWeeklyUsage', () => setUsage(host, 'weeklyUsed', 'weekly limit')),
     command('setSessionReset', () => setReset(host, true)),
     command('setWeeklyReset', () => setReset(host, false)),
+    command('setPollInterval', () => setPollInterval(host)),
     command('resetEnvironment', host.reset),
   ];
 }
@@ -118,4 +120,15 @@ async function setReset(host: TestProxyHost, session: boolean): Promise<void> {
   if (value === undefined) return;
   if (session) update(host, { sessionReset: value });
   else if (value !== 'none') update(host, { weeklyReset: value });
+}
+
+async function setPollInterval(host: TestProxyHost): Promise<void> {
+  const current = readSettings(host.dir).pollSeconds;
+  const value = await ask(
+    'poll interval',
+    'Seconds between usage requests, 10 or more. Empty for 20 s; not used in passthrough.',
+    current == null ? '' : String(current),
+    parsePollSeconds,
+  );
+  if (value !== undefined) update(host, { pollSeconds: value });
 }
