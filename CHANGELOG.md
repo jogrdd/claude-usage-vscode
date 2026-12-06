@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The fetched time shows `≤` or `≥` when Claude Code does not say how fresh the usage is.
+- Requires a recent Claude Code (tested with 2.1.337).
+
+### Fixed
+
+- Old usage shown as just fetched when Claude Code could not refresh it.
+
 ## [0.4.1] - 2026-12-05
 
 ### Changed
@@ -84,8 +93,6 @@ First beta.
 - One-minute preview of the bar colors.
 - Options to hide the bar, the usage % or the elapsed time % in the status bar.
 - Choice of bar styles for the status bar.
-
----
 
 [unreleased]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.4.1...HEAD
 [0.4.1]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.4.0...v0.4.1
