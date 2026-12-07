@@ -201,6 +201,14 @@ export class ResetPassedError extends Error {
   }
 }
 
+/** The failure an error thrown while reading the usage gives, with the windows past their reset. */
+export function failureFrom(e: unknown): Failure {
+  const { message } = e as Error;
+  return e instanceof ResetPassedError
+    ? { error: message, resetPassed: e.windows }
+    : { error: message };
+}
+
 /**
  * Reads the usage from what `claude` run with USAGE_ARGS printed and when it ended. Throws an
  * Error whose message says why no usage could be read, or a ResetPassedError when every window

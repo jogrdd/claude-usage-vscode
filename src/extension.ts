@@ -11,19 +11,17 @@ import {
   WINDOWS,
   barStyle,
   fetchedSource,
-  fmtRemain,
   fmtWait,
   shownStates,
   simulationStep,
-  statusText,
   textBar,
   windowState,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData, WindowKey } from './usage';
 import { SharedCache, sharedFetch } from './sharedCache';
 import type { SharedState, WindowFetches } from './sharedCache';
-import { ResetPassedError, USAGE_ARGS, commandLine, readUsage, stderrMessage } from './cliUsage';
-import type { Attempt, ClaudeRun, Failure, Reading } from './cliUsage';
+import { USAGE_ARGS, commandLine, failureFrom, readUsage, stderrMessage } from './cliUsage';
+import type { Attempt, ClaudeRun, Reading } from './cliUsage';
 import { entryLine, entryText, entryTime } from './requestLog';
 import {
   DEFAULT_SETTINGS,
@@ -36,7 +34,9 @@ import {
   writeSettings,
 } from './testProxy';
 import { registerTestProxyCommands } from './testProxyCommands';
-import { RESET_PASSED_TEXT, viewDesign } from './view';
+import { SHOW_ERROR_COMMAND, SHOW_ERROR_LINK, mdText, statusItem } from './statusBar';
+import type { ItemContext } from './statusBar';
+import { viewDesign } from './view';
 import type { ViewMessage } from './view';
 import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
 import type { WeekCalendar } from './weekDays';
@@ -248,11 +248,7 @@ async function attempt(): Promise<Attempt> {
     run = await runUsage(bin);
     return { startedAt, endedAt: run.endedAt, command, run, outcome: usageFrom(run) };
   } catch (e) {
-    const { message } = e as Error;
-    const outcome: Failure =
-      e instanceof ResetPassedError
-        ? { error: message, resetPassed: e.windows }
-        : { error: message };
+    const outcome = failureFrom(e);
     return { startedAt, endedAt: run?.endedAt ?? Date.now(), command, run, outcome };
   }
 }
@@ -372,12 +368,6 @@ const LEVEL_COLOR: Record<Level, string | undefined> = {
 };
 
 // ---------- rendering ----------
-const SHOW_ERROR_COMMAND = 'claudeUsage.showLastError';
-const SHOW_ERROR_LINK = `[Show details](command:${SHOW_ERROR_COMMAND})`;
-
-/** Markdown that shows `s` as is, e.g. an error that holds a path with underscores. */
-const mdText = (s: string): string => s.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, '\\$&');
-
 /** A tooltip whose links may run only the command that opens the error file. */
 function tooltip(markdown: string): vscode.MarkdownString {
   const md = new vscode.MarkdownString(markdown);
@@ -449,48 +439,39 @@ function render(): void {
     ),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
-  const previewSource =
-    preview && `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left`;
-  const click = preview ? 'end the preview' : 'refresh';
-  const beaker = preview || proxyOn ? '$(beaker) ' : '';
-  const proxyLine = proxyOn
-    ? `\n\nTest proxy: ${mdText(scenarioLabel(readSettings(devDir()).scenario))}`
-    : '';
+  const shown: ItemContext = {
+    parts,
+    style,
+    error,
+    source: preview ? `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left` : null,
+    click: preview ? 'end the preview' : 'refresh',
+    beaker: !!preview || proxyOn,
+    proxyLine: proxyOn
+      ? `\n\nTest proxy: ${mdText(scenarioLabel(readSettings(devDir()).scenario))}`
+      : '',
+    now,
+  };
 
   states.forEach((st, i) => {
     const item = statusItems[i];
     if (!st) {
       // While the 5-hour session has no data, its item shows the loading or warning placeholder.
       if (i === 0 && placeholder) {
+        const beaker = shown.beaker ? '$(beaker) ' : '';
         item.text = `${beaker}${error ? '$(warning)' : '$(sync~spin)'} Claude usage`;
         item.color = undefined;
         item.tooltip = tooltip(
-          (error ? `⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}` : 'Loading…') + proxyLine,
+          (error ? `⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}` : 'Loading…') + shown.proxyLine,
         );
         item.show();
       } else item.hide();
       return;
     }
-    const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
-    // The warning marks usage that may be out of date: after a failure, each item gets it, since
-    // the user may hide either; a window whose reset time had passed gets it alone.
-    const warning = error || st.resetPassed ? '$(warning) ' : '';
-    item.text = `${beaker}${warning}${statusText(st, parts, style)}`;
+    const content = statusItem(st, shown);
+    item.text = content.text;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
-    const ahead = st.used == null || st.time == null ? null : st.used - st.time;
-    const pace = ahead == null ? '—' : (ahead >= 0 ? '+' : '') + ahead.toFixed(0) + ' pts';
-    const source = previewSource || fetchedSource(st.fetch, now);
-    item.tooltip = tooltip(
-      `**Claude ${st.label === '5h' ? '5-hour session' : 'weekly'} limit**\n\n` +
-        `- Usage: **${st.used == null ? '—' : `${st.used.toFixed(1)}%`}**\n` +
-        (st.resetPassed
-          ? `- Elapsed time: **${t}**\n- Pace: ${pace}\n\n⚠ ${mdText(RESET_PASSED_TEXT)}\n\n`
-          : `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n- Pace: ${pace}\n\n`) +
-        `_${source[0].toUpperCase()}${source.slice(1)} · click to ${click}_` +
-        (error ? `\n\n⚠ ${mdText(error)} · ${SHOW_ERROR_LINK}` : '') +
-        proxyLine,
-    );
+    item.tooltip = tooltip(content.tooltip);
     item.show();
   });
 
@@ -499,7 +480,7 @@ function render(): void {
       design: viewDesign(cfg('view.design')),
       states,
       error,
-      source: previewSource || fetchedSource(null),
+      source: shown.source || fetchedSource(null),
     } satisfies ViewMessage);
 }
 

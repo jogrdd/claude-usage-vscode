@@ -4,6 +4,7 @@ import {
   USAGE_ARGS,
   commandLine,
   errorReport,
+  failureFrom,
   parseReset,
   parseUsageText,
   readUsage,
@@ -413,5 +414,26 @@ Command: claude
 Error:   Claude Code not found on the PATH.
 `,
     );
+  });
+});
+
+describe('failureFrom', () => {
+  it('keeps the windows past their reset', () => {
+    let passed: unknown;
+    try {
+      readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, at('15:10:00'));
+    } catch (e) {
+      passed = e;
+    }
+    assert.deepEqual(failureFrom(passed), {
+      error: "Claude Code's usage is out of date: both reset times have passed.",
+      resetPassed: ['five_hour', 'seven_day'],
+    });
+  });
+
+  it('gives no window for any other error', () => {
+    assert.deepEqual(failureFrom(new Error('Claude Code /usage timed out.')), {
+      error: 'Claude Code /usage timed out.',
+    });
   });
 });
