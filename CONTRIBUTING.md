@@ -16,18 +16,20 @@ To check the colors and the reset without waiting hours, run **Claude Usage: Pre
 | ------------------- | ------------------------------------------------------------------------------------------ |
 | `npm run build`     | Bundle `src/extension.ts` and the view's script `src/webview.ts` into `dist/` (sourcemaps) |
 | `npm run watch`     | Same, rebuilding on change                                                                 |
-| `npm run typecheck` | Type-check `src/` and `test/` with `tsc` (no output)                                       |
+| `npm run typecheck` | Type-check `src/`, `test/` and `scripts/` with `tsc` (no output)                           |
 | `npm run lint`      | ESLint                                                                                     |
 | `npm run format`    | Prettier, rewriting files                                                                  |
 | `npm test`          | Unit tests (`node --test`, Node's native TypeScript support)                               |
 | `npm run check`     | Everything CI checks: typecheck, lint, format, tests                                       |
-| `npm run package`   | Build in production mode and write the `.vsix`                                             |
+| `npm run package`   | Build in production mode and write the `.vsix`, without the test proxy commands (below)    |
 
 Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), the days of the week and their time zone in [`src/weekDays.ts`](src/weekDays.ts), the content of the Claude Usage view in [`src/view.ts`](src/view.ts), the content of the status bar items in [`src/statusBar.ts`](src/statusBar.ts), and the answers of the test proxy (below) in [`src/testProxy.ts`](src/testProxy.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
 
 The list of the **Time Zone** setting is a snapshot of the tz database in `package.json`. To refresh it, run `node scripts/time-zones.mjs`: it reads `/usr/share/zoneinfo/zone1970.tab` (present in the dev container), or the `zone1970.tab` whose path you give it, and keeps every zone under its current name, plus `UTC`.
 
 To try a packaged build in your own VS Code: `code --install-extension claude-usage-hpee5o-<version>.vsix`.
+
+The test proxy commands are declared in `package.json` for the Extension Development Host only. `npm run package` ([`scripts/package.ts`](scripts/package.ts)) leaves them and every menu reference to them out of the `.vsix`: it backs up `package.json` to `out/package.json.backup`, writes it without them while `vsce` packages, then puts the original bytes back, even when `vsce` fails or the run is stopped with Ctrl-C. It then reads the manifest back from the `.vsix` and fails, deleting the `.vsix`, if a test proxy command or a menu reference to one is left in it or if anything else differs from `package.json`. A run killed before it could restore (`kill -9`, crash) leaves the backup: the next run refuses to start, deleting only a `.vsix` left at its output path, until you check `package.json` and restore it with `mv out/package.json.backup package.json`.
 
 ### Test proxy
 

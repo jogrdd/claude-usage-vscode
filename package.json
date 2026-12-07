@@ -658,19 +658,21 @@
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"test/**/*.test.ts\"",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
     "vscode:prepublish": "npm run build:prod",
-    "package": "vsce package --no-dependencies"
+    "package": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/package.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^20.19.43",
     "@types/vscode": "~1.85.0",
+    "@types/yauzl": "^3.4.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
     "prettier": "^3.10.2",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.74.0",
+    "yauzl": "^3.4.0"
   },
   "overrides": {
     "@vscode/vsce": {
