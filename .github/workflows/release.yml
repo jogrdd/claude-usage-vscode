@@ -30,7 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - name: Package VSIX
-        run: npx vsce package --no-dependencies
+        run: npm run package
       # --skip-duplicate lets a rerun get past this step when only the GitHub Release failed.
       - name: Publish to Visual Studio Marketplace
         run: npx vsce publish --oidc --skip-duplicate --packagePath *.vsix

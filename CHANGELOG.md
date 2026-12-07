@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Old usage shown as just fetched when Claude Code could not refresh it.
+- Test proxy commands listed by the installed extension.
 
 ## [0.4.1] - 2026-12-05
 
