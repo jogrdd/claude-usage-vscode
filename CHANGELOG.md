@@ -13,6 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - The fetched time shows `≤` or `≥` when Claude Code does not say how fresh the usage is.
 - Requires a recent Claude Code (tested with 2.1.337).
+- A passed reset time now shows a warning on its window, and the other window keeps updating.
+- The session and the week each show their own fetched time.
 
 ### Fixed
 
