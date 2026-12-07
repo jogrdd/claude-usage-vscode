@@ -41,6 +41,17 @@ const failure: RunEntry = {
   run: { code: 1, signal: null, stdout: '', stderr: "error: unknown option '--debug-to-stderr'\n" },
 };
 
+/** The usage of a fresh answer whose 5-hour reset time has passed. */
+const passedUsage = {
+  five_hour: { utilization: 55, resets_at: '2026-12-06T15:00:00.000Z' },
+  seven_day: { utilization: 33, resets_at: null },
+};
+
+const sessionPassed: RunEntry = {
+  ...success,
+  outcome: { kind: 'fresh', ageSeconds: null, data: passedUsage, resetPassed: 'five_hour' },
+};
+
 const notFound: RunEntry = {
   type: 'run',
   startedAt: T,
@@ -71,6 +82,18 @@ describe('entryLine', () => {
     assert.equal(
       entryLine({ ...success, outcome: { ...outcome, kind: 'unconfirmed', ageSeconds: null } }),
       '2026-12-06T15:18:07.400Z  unconfirmed: 7d 6%',
+    );
+  });
+
+  it('names the window whose reset time had passed after the usage', () => {
+    assert.equal(
+      entryLine(sessionPassed),
+      '2026-12-06T15:18:07.400Z  fresh: 5h 55% · 7d 33% · 5-hour reset passed',
+    );
+    const weekly = { ...sessionPassed.outcome, resetPassed: 'seven_day' as const };
+    assert.equal(
+      entryLine({ ...sessionPassed, outcome: weekly }),
+      '2026-12-06T15:18:07.400Z  fresh: 5h 55% · 7d 33% · weekly reset passed',
     );
   });
 
@@ -115,6 +138,18 @@ ${stdout}
 
 --- Standard error ---
 ${stderr}`,
+    );
+  });
+
+  it('names the window whose reset time had passed on its own line, after the usage', () => {
+    const text = entryText({ ...sessionPassed, run: undefined });
+    assert.ok(
+      text.endsWith(
+        'Outcome: fresh\n' +
+          '5h:      55% used, resets 2026-12-06T15:00:00.000Z\n' +
+          '7d:      33% used\n' +
+          'Note:    5-hour reset passed\n',
+      ),
     );
   });
 
@@ -174,10 +209,34 @@ describe('runEntry', () => {
         endedAt: T + 900,
         command: 'claude -p /usage',
         run,
-        outcome: { data: usage, fetchedAt: T + 900, kind: 'fresh', ageSeconds: null },
+        outcome: {
+          data: usage,
+          fetchedAt: T + 900,
+          kind: 'fresh',
+          ageSeconds: null,
+          resetPassed: null,
+        },
       }),
       success,
     );
+  });
+
+  it('keeps the window whose reset time had passed', () => {
+    const run = { code: 0, signal: null, stdout, stderr, endedAt: T + 900 };
+    const entry = runEntry({
+      startedAt: T,
+      endedAt: T + 900,
+      command: 'claude -p /usage',
+      run,
+      outcome: {
+        data: passedUsage,
+        fetchedAt: T + 900,
+        kind: 'fresh',
+        ageSeconds: null,
+        resetPassed: 'five_hour',
+      },
+    });
+    assert.deepEqual(entry, sessionPassed);
   });
 
   it('keeps the error, and no run when the command could not be started', () => {

@@ -7,7 +7,7 @@ import { runLines } from './cliUsage.ts';
 import type { Attempt, ClaudeRun, Reading } from './cliUsage.ts';
 import { writeAtomic } from './atomicFile.ts';
 import { WINDOWS } from './usage.ts';
-import type { UsageData } from './usage.ts';
+import type { UsageData, WindowKey } from './usage.ts';
 
 /** How many entries the log keeps, of any kind. */
 export const LOG_SIZE = 10;
@@ -19,7 +19,13 @@ export interface RunEntry {
   endedAt: number;
   command: string;
   outcome:
-    | { kind: Reading['kind']; ageSeconds: number | null; data: UsageData }
+    | {
+        kind: Reading['kind'];
+        ageSeconds: number | null;
+        data: UsageData;
+        /** The window whose reset time had passed; absent when none had, and in older entries. */
+        resetPassed?: WindowKey;
+      }
     | { kind: 'failed'; error: string };
   /** How it ended and what it printed; absent when it could not be started. */
   run?: Omit<ClaudeRun, 'endedAt'>;
@@ -47,7 +53,12 @@ export function runEntry({ startedAt, endedAt, command, run, outcome }: Attempt)
     outcome:
       'error' in outcome
         ? { kind: 'failed', error: outcome.error }
-        : { kind: outcome.kind, ageSeconds: outcome.ageSeconds, data: outcome.data },
+        : {
+            kind: outcome.kind,
+            ageSeconds: outcome.ageSeconds,
+            data: outcome.data,
+            ...(outcome.resetPassed && { resetPassed: outcome.resetPassed }),
+          },
     ...(run && {
       run: { code: run.code, signal: run.signal, stdout: run.stdout, stderr: run.stderr },
     }),
@@ -152,6 +163,10 @@ function outcomeName(outcome: RunEntry['outcome']): string {
   return outcome.kind;
 }
 
+/** The note of a run whose answer had one window past its reset time, e.g. `5-hour reset passed`. */
+const resetPassedNote = (key: WindowKey): string =>
+  `${key === 'five_hour' ? '5-hour' : 'weekly'} reset passed`;
+
 /** Why a request was ignored, in a sentence that follows `ignored: `. */
 function ignoredReason(e: IgnoredEntry): string {
   return e.reason === 'running'
@@ -166,10 +181,13 @@ export function entryLine(e: LogEntry): string {
   const detail =
     outcome.kind === 'failed'
       ? outcome.error
-      : WINDOWS.flatMap((w) => {
-          const used = outcome.data[w.key]?.utilization;
-          return used == null ? [] : [`${w.label} ${used}%`];
-        }).join(' · ');
+      : [
+          ...WINDOWS.flatMap((w) => {
+            const used = outcome.data[w.key]?.utilization;
+            return used == null ? [] : [`${w.label} ${used}%`];
+          }),
+          ...(outcome.resetPassed ? [resetPassedNote(outcome.resetPassed)] : []),
+        ].join(' · ');
   return `${iso(e.startedAt)}  ${outcomeName(outcome)}: ${detail}`;
 }
 
@@ -193,13 +211,15 @@ export function entryText(e: LogEntry): string {
     `Outcome: ${outcomeName(outcome)}`,
   ];
   if (outcome.kind === 'failed') lines.push(`Error:   ${outcome.error}`);
-  else
+  else {
     for (const w of WINDOWS) {
       const win = outcome.data[w.key];
       if (!win) continue;
       const reset = win.resets_at ? `, resets ${iso(Date.parse(win.resets_at))}` : '';
       lines.push(`${`${w.label}:`.padEnd(9)}${win.utilization}% used${reset}`);
     }
+    if (outcome.resetPassed) lines.push(`Note:    ${resetPassedNote(outcome.resetPassed)}`);
+  }
   if (e.run) lines.push(...runLines(e.run));
   return lines.join('\n') + '\n';
 }

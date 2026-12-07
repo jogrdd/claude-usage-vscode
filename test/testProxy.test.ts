@@ -52,6 +52,7 @@ describe('scenarioRun', () => {
       fetchedAt: END,
       kind: 'fresh',
       ageSeconds: null,
+      resetPassed: null,
     });
   });
 
@@ -107,9 +108,13 @@ describe('scenarioRun', () => {
     assert.equal(r.code, null);
   });
 
-  it('fails as out of date once a reset set in the past has passed', () => {
+  it('answers a session reset set in the past as passed', () => {
+    assert.equal(read('success', { sessionReset: CALL - 10 * MIN }).resetPassed, 'five_hour');
+  });
+
+  it('fails as out of date once both resets set in the past have passed', () => {
     assert.throws(
-      () => read('success', { sessionReset: CALL - 10 * MIN }),
+      () => read('success', { sessionReset: CALL - 10 * MIN, weeklyReset: CALL - 10 * MIN }),
       /the 5-hour session's reset time has passed/,
     );
   });

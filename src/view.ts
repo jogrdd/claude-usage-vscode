@@ -23,6 +23,9 @@ export interface ViewMessage {
   source: string;
 }
 
+/** What a window's tooltips say in place of its reset time when that time had passed. */
+export const RESET_PASSED_TEXT = "Reset time passed in Claude Code's answer: usage not updated.";
+
 /** Text that shows as is in HTML, in content and in attribute values. */
 export const esc = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -67,6 +70,9 @@ const LEGEND = 'Bar = usage · line = elapsed time';
 /** The window's full name, as the detailed design titles it. */
 const windowName = (st: WindowState): string => (st.label === '5h' ? '5-hour session' : 'Weekly');
 
+/** A window's usage, as both designs show it: "62%", or "—" when none was kept. */
+const usedText = ({ used }: WindowState): string => (used == null ? '—' : `${Math.round(used)}%`);
+
 /** A position on a bar, in % of its length, to a thousandth of a percent. */
 const pct = (n: number): string => `${+n.toFixed(3)}%`;
 
@@ -79,6 +85,7 @@ const pct = (n: number): string => `${+n.toFixed(3)}%`;
  */
 function days({ days, used }: WindowState, labels: boolean): string {
   if (!days) return '';
+  const fill = used ?? 0;
   const bounds = days.slice(1).map((d) => `<i style="left:${pct(d.start)}"></i>`);
   const h = `<div class="days">${bounds.join('')}</div>`;
   if (!labels) return h;
@@ -87,16 +94,16 @@ function days({ days, used }: WindowState, labels: boolean): string {
     .join('');
   const layer = (part: string, clip: string) =>
     `<div class="labels ${part}" style="clip-path:inset(${clip})">${spans}</div>`;
-  return h + layer('off-fill', `0 0 0 ${pct(used)}`) + layer('on-fill', `0 ${pct(100 - used)} 0 0`);
+  return h + layer('off-fill', `0 0 0 ${pct(fill)}`) + layer('on-fill', `0 ${pct(100 - fill)} 0 0`);
 }
 
 /**
- * A track with the usage fill, the window's days when it has them and, when the elapsed time is
- * known, its line.
+ * A track with the usage fill (empty without usage), the window's days when it has them and,
+ * when the elapsed time is known, its line.
  */
 function bar(st: WindowState, labels: boolean): string {
   return (
-    `<div class="track"><div class="fill ${st.level}" style="width:${st.used}%"></div>` +
+    `<div class="track"><div class="fill ${st.level}" style="width:${st.used ?? 0}%"></div>` +
     days(st, labels) +
     (st.time == null ? '' : `<div class="mark" style="left:${st.time}%"></div>`) +
     '</div>'
@@ -116,10 +123,13 @@ function detailedHtml(msg: ViewMessage, localTime: LocalTime): string {
   for (const st of states) {
     if (!st) continue;
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
+    const when = st.resetPassed
+      ? '⚠ reset passed · not updated'
+      : `resets in ${fmtReset(st.remain)}`;
     h +=
       `<div class="row"><div class="head"><span class="title">${windowName(st)}</span>` +
-      `<span class="when">resets in ${fmtReset(st.remain)}</span>` +
-      `<span class="nums">${Math.round(st.used)}% used · ${t} time</span></div>` +
+      `<span class="when">${when}</span>` +
+      `<span class="nums">${usedText(st)} used · ${t} time</span></div>` +
       bar(st, true) +
       '</div>';
   }
@@ -145,16 +155,17 @@ function compactHtml({ states, error, source }: ViewMessage, localTime: LocalTim
   for (const st of shown) {
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
     const fetched = st.fetch ? `fetched ${fetchTime(st.fetch, localTime)}` : source;
+    const reset = st.resetPassed ? RESET_PASSED_TEXT : `Resets in ${fmtReset(st.remain)}`;
     const title = esc(
-      `${windowName(st)}\nUsage: ${Math.round(st.used)}%\nElapsed time: ${t}\n` +
-        `Resets in ${fmtReset(st.remain)}\n${LEGEND} · ${fetched}`,
+      `${windowName(st)}\nUsage: ${usedText(st)}\nElapsed time: ${t}\n` +
+        `${reset}\n${LEGEND} · ${fetched}`,
     );
     h +=
       `<div class="line" title="${title}">` +
       `<span class="label">${st.label === '5h' ? '5h' : 'Week'}</span>` +
       `<div class="bar">${bar(st, false)}</div>` +
-      `<span class="pct">${Math.round(st.used)}%</span>` +
-      `<span class="reset">${fmtReset(st.remain)}</span></div>`;
+      `<span class="pct">${usedText(st)}</span>` +
+      `<span class="reset">${st.resetPassed ? '⚠ stale' : fmtReset(st.remain)}</span></div>`;
   }
   return `<div class="compact">${h}</div>`;
 }

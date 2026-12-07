@@ -7,7 +7,7 @@ import type { Attempt, Reading } from './cliUsage.ts';
 import { writeAtomic } from './atomicFile.ts';
 import { RequestLog, runEntry } from './requestLog.ts';
 import { WINDOWS } from './usage.ts';
-import type { UsageData, WindowFetch, WindowKey } from './usage.ts';
+import type { UsageData, UsageWindowData, WindowFetch, WindowKey } from './usage.ts';
 
 /** When each window's usage was read; a window never read is absent. */
 export type WindowFetches = Partial<Record<WindowKey, WindowFetch>>;
@@ -20,6 +20,11 @@ export interface SharedState {
   data: UsageData | null;
   /** When the usage of each window in `data` was read. */
   fetched: WindowFetches;
+  /**
+   * The windows whose reset time had passed in an answer whose other window's had not: their
+   * usage is not updated until an answer gives them a reset time that has not passed.
+   */
+  resetPassed: WindowKey[];
   /** Error of the last request, null if it succeeded. */
   error: string | null;
   /** After a failure, no window makes a scheduled request before this time. */
@@ -42,9 +47,16 @@ export function backoffDelay(count: number, baseMs: number): number {
 
 /**
  * The state after a request made at `attemptAt`, from the state before it and the request's
- * outcome: the usage read, or why there is none. A failure keeps the usage received before, and
- * when each window's was read, and makes every window wait longer after each failure in a row.
- * A window's time never moves back: a reading older than the usage shown keeps the time shown.
+ * outcome: the usage read, or why there is none. A failure keeps the usage received before, when
+ * each window's was read and which windows' reset had passed, and makes every window wait longer
+ * after each failure in a row. A window's time never moves back: a reading older than the usage
+ * shown keeps the time shown.
+ *
+ * In a reading where one window's reset time has passed, that window keeps what it had and is
+ * marked as such. As the answer is then inconsistent, another window takes its usage only when it
+ * had none or its % or reset time differs, marked unconfirmed whatever the log says; it otherwise
+ * keeps what it had. Either way its reset time has not passed, which clears its mark. The request still
+ * counts as a success, so the polling goes on at its pace.
  */
 export function nextState(
   prev: SharedState | null,
@@ -58,23 +70,47 @@ export function nextState(
       attemptAt,
       data: prev?.data ?? null,
       fetched: prev?.fetched ?? {},
+      resetPassed: prev?.resetPassed ?? [],
       error: outcome.error,
       backoffUntil: attemptAt + backoffDelay(failureCount, baseMs),
       failureCount,
     };
   }
+  const passed = outcome.resetPassed;
+  const data: UsageData = {};
   const fetched: WindowFetches = {};
+  /** Takes the window's usage from the reading, with the reading's time. */
+  const take = (key: WindowKey, unconfirmed: boolean) => {
+    data[key] = outcome.data[key];
+    fetched[key] = { at: Math.max(prev?.fetched[key]?.at ?? 0, outcome.fetchedAt), unconfirmed };
+  };
+  /** Keeps what the window had before the reading. */
+  const keep = (key: WindowKey) => {
+    if (prev?.data?.[key]) data[key] = prev.data[key];
+    const fetch = prev?.fetched[key];
+    if (fetch) fetched[key] = fetch;
+  };
+  /** Whether the reading gives the window another % or reset time than the one kept, or none is. */
+  const changed = (kept: UsageWindowData | null | undefined, read: UsageWindowData) =>
+    !kept ||
+    kept.utilization !== read.utilization ||
+    (kept.resets_at ?? null) !== (read.resets_at ?? null);
   for (const { key } of WINDOWS) {
-    if (!outcome.data[key]) continue;
-    fetched[key] = {
-      at: Math.max(prev?.fetched[key]?.at ?? 0, outcome.fetchedAt),
-      unconfirmed: outcome.kind === 'unconfirmed',
-    };
+    const read = outcome.data[key];
+    if (!read) continue;
+    if (!passed) take(key, outcome.kind === 'unconfirmed');
+    else if (key === passed) keep(key);
+    else if (changed(prev?.data?.[key], read)) take(key, true);
+    else keep(key);
   }
   return {
     attemptAt,
-    data: outcome.data,
+    data,
     fetched,
+    // A window the reading leaves out keeps its mark: the reading gives it no reset time.
+    resetPassed: WINDOWS.map((w) => w.key).filter(
+      (key) => key === passed || (!outcome.data[key] && prev?.resetPassed.includes(key)),
+    ),
     error: null,
     backoffUntil: 0,
     failureCount: 0,
@@ -176,10 +212,13 @@ export function fromFile(v: unknown): SharedState | null {
       ? fetchedFromFile(f.fetched)
       : fetchedFromSingleTime(data, f.dataAt, f.dataUnconfirmed);
   if (!fetched) return null;
+  const passed = Array.isArray(f.resetPassed) ? (f.resetPassed as unknown[]) : [];
   return {
     attemptAt,
     data,
     fetched,
+    // Files written by earlier versions lack it.
+    resetPassed: WINDOWS.map((w) => w.key).filter((key) => passed.includes(key)),
     error: typeof f.error === 'string' ? f.error : null,
     backoffUntil,
     // Files written before 0.1.1 lack it.

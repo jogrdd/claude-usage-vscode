@@ -19,7 +19,7 @@ import {
   textBar,
   windowState,
 } from './usage';
-import type { Level, StatusParts, Thresholds, UsageData } from './usage';
+import type { Level, StatusParts, Thresholds, UsageData, WindowKey } from './usage';
 import { SharedCache, sharedFetch } from './sharedCache';
 import type { SharedState, WindowFetches } from './sharedCache';
 import { USAGE_ARGS, commandLine, readUsage, stderrMessage } from './cliUsage';
@@ -36,7 +36,7 @@ import {
   writeSettings,
 } from './testProxy';
 import { registerTestProxyCommands } from './testProxyCommands';
-import { viewDesign } from './view';
+import { RESET_PASSED_TEXT, viewDesign } from './view';
 import type { ViewMessage } from './view';
 import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
 import type { WeekCalendar } from './weekDays';
@@ -70,6 +70,8 @@ let lastData: UsageData | null = null;
 let lastError: string | null = null;
 /** When each window of lastData was read. */
 let lastFetched: WindowFetches = {};
+/** The windows whose reset time had passed in the answer, so their usage was not updated. */
+let lastResetPassed: WindowKey[] = [];
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
 /** Shared with the other windows; set by openShared() at activation. */
@@ -217,6 +219,7 @@ function adopt(state: SharedState): void {
   lastState = state;
   lastData = state.data;
   lastFetched = state.fetched;
+  lastResetPassed = state.resetPassed;
   lastError = state.error;
 }
 
@@ -264,6 +267,7 @@ function startOver(): void {
   lastState = null;
   lastData = null;
   lastFetched = {};
+  lastResetPassed = [];
   lastError = null;
   render();
   void fetchUsage();
@@ -428,8 +432,16 @@ function render(): void {
   const { states, placeholder } = shownStates(
     WINDOWS.map((w) =>
       step
-        ? windowState(w, step.data, null, limits, days, step.clock[w.key])
-        : windowState(w, lastData, lastFetched[w.key] ?? null, limits, days, now),
+        ? windowState(w, step.data, null, false, limits, days, step.clock[w.key])
+        : windowState(
+            w,
+            lastData,
+            lastFetched[w.key] ?? null,
+            lastResetPassed.includes(w.key),
+            limits,
+            days,
+            now,
+          ),
     ),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
@@ -456,20 +468,21 @@ function render(): void {
       return;
     }
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
-    // The warning marks usage that may be out of date. Each item gets it: the user may hide either.
-    item.text = `${beaker}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
+    // The warning marks usage that may be out of date: after a failure, each item gets it, since
+    // the user may hide either; a window whose reset time had passed gets it alone.
+    const warning = error || st.resetPassed ? '$(warning) ' : '';
+    item.text = `${beaker}${warning}${statusText(st, parts, style)}`;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
-    const pace =
-      st.time == null
-        ? '—'
-        : (st.used - st.time >= 0 ? '+' : '') + (st.used - st.time).toFixed(0) + ' pts';
+    const ahead = st.used == null || st.time == null ? null : st.used - st.time;
+    const pace = ahead == null ? '—' : (ahead >= 0 ? '+' : '') + ahead.toFixed(0) + ' pts';
     const source = previewSource || fetchedSource(st.fetch, now);
     item.tooltip = tooltip(
       `**Claude ${st.label === '5h' ? '5-hour session' : 'weekly'} limit**\n\n` +
-        `- Usage: **${st.used.toFixed(1)}%**\n` +
-        `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n` +
-        `- Pace: ${pace}\n\n` +
+        `- Usage: **${st.used == null ? '—' : `${st.used.toFixed(1)}%`}**\n` +
+        (st.resetPassed
+          ? `- Elapsed time: **${t}**\n- Pace: ${pace}\n\n⚠ ${mdText(RESET_PASSED_TEXT)}\n\n`
+          : `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n- Pace: ${pace}\n\n`) +
         `_${source[0].toUpperCase()}${source.slice(1)} · click to ${click}_` +
         (error ? `\n\n⚠ ${mdText(error)} · ${SHOW_ERROR_LINK}` : '') +
         proxyLine,

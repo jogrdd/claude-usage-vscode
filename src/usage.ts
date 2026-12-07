@@ -61,8 +61,8 @@ export function levelFor(used: number, time: number | null, t: Thresholds): Leve
 }
 
 export interface WindowState extends WindowDef {
-  /** Usage of the window, 0–100. */
-  used: number;
+  /** Usage of the window, 0–100; null when its reset passed before any usage was kept. */
+  used: number | null;
   /**
    * Elapsed time of the window, 0–100, or null when the reset time is unknown. Weighted by day of
    * the week for a window `byDay`.
@@ -75,22 +75,39 @@ export interface WindowState extends WindowDef {
   days: DaySegment[] | null;
   /** When its usage was read; null if never, or in the preview. */
   fetch: WindowFetch | null;
+  /** Its reset time had passed in Claude Code's answer, so its usage was not updated. */
+  resetPassed: boolean;
 }
 
 /**
- * Build the display model for one window from the usage and when the window's usage was read;
- * `calendar` weights the days of a window `byDay`.
+ * Build the display model for one window from the usage, when the window's usage was read and
+ * whether its reset time had passed in the answer; `calendar` weights the days of a window
+ * `byDay`. Null when the window has no usage, unless its reset time had passed: it then shows
+ * without usage.
  */
 export function windowState(
   w: WindowDef,
   data: UsageData | null,
   fetch: WindowFetch | null,
+  resetPassed: boolean,
   thresholds: Thresholds = DEFAULT_THRESHOLDS,
   calendar: WeekCalendar,
   now = Date.now(),
 ): WindowState | null {
   const d = data?.[w.key];
-  if (!d || d.utilization == null) return null;
+  if (!d || d.utilization == null)
+    return resetPassed
+      ? {
+          ...w,
+          used: null,
+          time: null,
+          remain: null,
+          level: 'under',
+          days: null,
+          fetch,
+          resetPassed,
+        }
+      : null;
   const used = Math.max(0, Math.min(100, Number(d.utilization)));
   let time: number | null = null;
   let remain: number | null = null;
@@ -101,7 +118,8 @@ export function windowState(
     if (w.byDay) ({ time, days } = weightWindow(reset, w.seconds, calendar, now));
     else time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
   }
-  return { ...w, used, time, remain, level: levelFor(used, time, thresholds), days, fetch };
+  const level = levelFor(used, time, thresholds);
+  return { ...w, used, time, remain, level, days, fetch, resetPassed };
 }
 
 /**
@@ -223,7 +241,7 @@ export function barStyle(id: string | undefined): BarStyle {
 }
 
 export function textBar(
-  st: Pick<WindowState, 'used' | 'time'>,
+  st: { used: number; time: number | null },
   style: BarStyle = BAR_STYLES[DEFAULT_BAR_STYLE],
   width = 10,
 ): string {
@@ -246,14 +264,18 @@ export interface StatusParts {
 
 export const DEFAULT_STATUS_PARTS: StatusParts = { bar: true, used: true, time: true };
 
-/** Status bar text for one window, e.g. `5h ████┃█░░░░ 62% ⏱40%`. */
+/**
+ * Status bar text for one window, e.g. `5h ████┃█░░░░ 62% ⏱40%`; `5h —` for a window without
+ * usage.
+ */
 export function statusText(
   st: Pick<WindowState, 'label' | 'used' | 'time'>,
   parts: StatusParts = DEFAULT_STATUS_PARTS,
   style?: BarStyle,
 ): string {
+  if (st.used == null) return `${st.label} —`;
   const out = [st.label];
-  if (parts.bar) out.push(textBar(st, style));
+  if (parts.bar) out.push(textBar({ used: st.used, time: st.time }, style));
   if (parts.used) out.push(`${Math.round(st.used)}%`);
   if (parts.time) out.push(`⏱${st.time == null ? '—' : `${Math.round(st.time)}%`}`);
   return out.join(' ');

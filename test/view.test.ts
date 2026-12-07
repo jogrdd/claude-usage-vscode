@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { esc, fmtReset, viewDesign, viewHtml } from '../src/view.ts';
+import { RESET_PASSED_TEXT, esc, fmtReset, viewDesign, viewHtml } from '../src/view.ts';
 import type { ViewMessage } from '../src/view.ts';
 import type { WindowState } from '../src/usage.ts';
 import type { DaySegment } from '../src/weekDays.ts';
@@ -18,6 +18,7 @@ const session: WindowState = {
   level: 'warn',
   days: null,
   fetch: FETCH,
+  resetPassed: false,
 };
 const weekly: WindowState = {
   key: 'seven_day',
@@ -30,6 +31,7 @@ const weekly: WindowState = {
   level: 'under',
   days: null,
   fetch: FETCH,
+  resetPassed: false,
 };
 /** Formats any fetch time as a fixed local time. */
 const localTime = () => '14:32:05';
@@ -163,6 +165,71 @@ describe('detailed view', () => {
       ]),
       'fetched never (5h session) / ≤ 11:30:05 (weekly)',
     );
+  });
+});
+
+describe('a window whose reset time had passed', () => {
+  const passed = { ...session, resetPassed: true, remain: 0 };
+  /** Kept from no earlier answer: no usage to show. */
+  const empty: WindowState = {
+    ...session,
+    used: null,
+    time: null,
+    remain: null,
+    level: 'under',
+    fetch: null,
+    resetPassed: true,
+  };
+  const compactLine = (html: string, label: string) =>
+    html.split('<div class="line"').find((l) => l.includes(`<span class="label">${label}</span>`));
+
+  it('shows the warning in place of its reset time in the detailed design, not on the other', () => {
+    const html = viewHtml(msg({ states: [passed, weekly] }), localTime);
+    assert.ok(
+      html.includes(
+        '<span class="title">5-hour session</span>' +
+          '<span class="when">⚠ reset passed · not updated</span>' +
+          '<span class="nums">62% used · 40% time</span>',
+      ),
+    );
+    assert.ok(html.includes('<span class="when">resets in 4.1 days</span>'));
+    assert.ok(!html.includes('class="err"'));
+  });
+
+  it('shows "⚠ stale" in place of its reset cell in the compact design, not on the other', () => {
+    const html = viewHtml(msg({ design: 'compact', states: [passed, weekly] }), localTime);
+    assert.ok(
+      compactLine(html, '5h')?.includes(
+        '<span class="pct">62%</span><span class="reset">⚠ stale</span>',
+      ),
+    );
+    assert.ok(compactLine(html, 'Week')?.includes('<span class="reset">4.1 days</span>'));
+    assert.ok(!html.includes('class="ecell"'));
+  });
+
+  it("says why in its compact line's tooltip, in place of the time to reset", () => {
+    const html = viewHtml(msg({ design: 'compact', states: [passed, weekly] }), localTime);
+    assert.equal(
+      compactLine(html, '5h')?.slice(' title="'.length, compactLine(html, '5h')?.indexOf('">')),
+      `5-hour session\nUsage: 62%\nElapsed time: 40%\n${RESET_PASSED_TEXT}\n` +
+        'Bar = usage · line = elapsed time · fetched 14:32:05',
+    );
+  });
+
+  it('shows a dash as usage and an empty bar when no usage was kept', () => {
+    const detailed = viewHtml(msg({ states: [empty, weekly] }), localTime);
+    assert.ok(
+      detailed.includes(
+        '<span class="when">⚠ reset passed · not updated</span>' +
+          '<span class="nums">— used · — time</span></div>' +
+          '<div class="track"><div class="fill under" style="width:0%"></div></div>',
+      ),
+    );
+    const compact = viewHtml(msg({ design: 'compact', states: [empty, weekly] }), localTime);
+    const line = compactLine(compact, '5h');
+    assert.ok(line?.includes('<span class="pct">—</span><span class="reset">⚠ stale</span>'));
+    assert.ok(line?.includes('\nUsage: —\n'));
+    assert.ok(line?.includes('<div class="fill under" style="width:0%"></div>'));
   });
 });
 

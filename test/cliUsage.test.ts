@@ -162,6 +162,7 @@ describe('readUsage', () => {
       fetchedAt: at('15:18:07'),
       kind: 'fresh',
       ageSeconds: null,
+      resetPassed: null,
     });
   });
 
@@ -232,22 +233,57 @@ describe('readUsage', () => {
     );
   });
 
-  it('fails when a window reset more than 2 minutes before the end of the run', () => {
+  it('names the one window that reset more than 2 minutes before the end of the run', () => {
     const ended = at('15:10:00');
+    const session = readUsage(
+      output(report('Dec 4, 3pm (UTC)', 'Dec 10, 11pm (UTC)')),
+      FRESH,
+      ended,
+    );
+    assert.deepEqual(session, {
+      data: {
+        five_hour: { utilization: 4, resets_at: iso('2026-12-04T15:00:00Z') },
+        seven_day: { utilization: 6, resets_at: iso('2026-12-10T23:00:00Z') },
+      },
+      fetchedAt: ended,
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: 'five_hour',
+    });
+    const weekly = readUsage(
+      output(report('Dec 4, 7:10pm (UTC)', 'Dec 4, 3pm (UTC)')),
+      FRESH,
+      ended,
+    );
+    assert.equal(weekly.resetPassed, 'seven_day');
+    assert.equal(weekly.data.five_hour?.utilization, 4);
+  });
+
+  it('fails when both windows reset more than 2 minutes before the end of the run', () => {
     assert.throws(
-      () => readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 10, 11pm (UTC)')), FRESH, ended),
+      () =>
+        readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, at('15:10:00')),
       {
         message: "Claude Code's usage is out of date: the 5-hour session's reset time has passed.",
       },
     );
-    assert.throws(
-      () => readUsage(output(report('Dec 4, 7:10pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, ended),
-      { message: "Claude Code's usage is out of date: the weekly limit's reset time has passed." },
-    );
-    assert.throws(
-      () => readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, ended),
-      /the 5-hour session's reset time has passed/,
-    );
+  });
+
+  it('fails when the only window of the report reset more than 2 minutes before its end', () => {
+    const weeklyOnly = 'Current week (all models): 6% used · resets Dec 4, 3pm (UTC)';
+    assert.throws(() => readUsage(output(weeklyOnly), FRESH, at('15:10:00')), {
+      message: "Claude Code's usage is out of date: the weekly limit's reset time has passed.",
+    });
+  });
+
+  it('fails when the endpoint failed, whether a reset time has passed or not', () => {
+    const failed = log('Failed to load usage data: connect ECONNREFUSED 127.0.0.1:9');
+    for (const session of ['Dec 4, 3pm (UTC)', 'Dec 4, 7:10pm (UTC)'])
+      assert.throws(
+        () => readUsage(output(report(session, 'Dec 10, 11pm (UTC)')), failed, at('15:10:00')),
+        { message: 'Claude Code could not refresh the usage.' },
+        session,
+      );
   });
 
   it('adopts a window that reset 1 minute before the end of the run', () => {

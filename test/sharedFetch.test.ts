@@ -16,6 +16,7 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   attemptAt: NOW - 5 * MIN,
   data: { five_hour: { utilization: 2, resets_at: '2026-12-06T18:00:00.000Z' } },
   fetched: { five_hour: { at: NOW - 5 * MIN, unconfirmed: false } },
+  resetPassed: [],
   error: null,
   backoffUntil: 0,
   failureCount: 0,
@@ -27,7 +28,13 @@ const success: Attempt = {
   endedAt: NOW + 800,
   command: 'claude -p /usage',
   run: { code: 0, signal: null, stdout: '{}', stderr: '', endedAt: NOW + 800 },
-  outcome: { data: usage, fetchedAt: NOW + 800, kind: 'fresh', ageSeconds: null },
+  outcome: {
+    data: usage,
+    fetchedAt: NOW + 800,
+    kind: 'fresh',
+    ageSeconds: null,
+    resetPassed: null,
+  },
 };
 
 const notFound: Attempt = {
@@ -97,6 +104,25 @@ describe('sharedFetch', () => {
         'Command: claude -p /usage\n' +
         'Error:   Claude Code not found on the PATH.\n',
     );
+  });
+
+  it('takes an answer with one reset time passed as a success: no pause, no error report', async () => {
+    cache.write(state({ error: 'Claude Code /usage timed out.', failureCount: 1 }));
+    const passed: Attempt = {
+      ...success,
+      outcome: {
+        data: { ...usage, seven_day: { utilization: 6, resets_at: '2026-12-10T15:00:00.000Z' } },
+        fetchedAt: NOW + 800,
+        kind: 'fresh',
+        ageSeconds: null,
+        resetPassed: 'five_hour',
+      },
+    };
+    const next = await sharedFetch(cache, host(passed), options());
+    assert.equal(next?.error, null);
+    assert.equal(next?.backoffUntil, 0);
+    assert.deepEqual(next?.resetPassed, ['five_hour']);
+    assert.equal(existsSync(cache.errorFile), false);
   });
 
   it('returns a state recent enough without a request', async () => {

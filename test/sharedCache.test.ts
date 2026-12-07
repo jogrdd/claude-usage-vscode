@@ -20,6 +20,7 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   attemptAt: NOW,
   data: { five_hour: { utilization: 42, resets_at: null } },
   fetched: { five_hour: { at: NOW, unconfirmed: false } },
+  resetPassed: [],
   error: null,
   backoffUntil: 0,
   failureCount: 0,
@@ -82,6 +83,7 @@ describe('nextState', () => {
     fetchedAt: NOW,
     kind: 'fresh',
     ageSeconds: null,
+    resetPassed: null,
     ...over,
   });
 
@@ -97,6 +99,7 @@ describe('nextState', () => {
       attemptAt: LATER - 40_000,
       data: usage,
       fetched: { five_hour: { at: LATER - 37_000, unconfirmed: false } },
+      resetPassed: [],
       error: null,
       backoffUntil: 0,
       failureCount: 0,
@@ -155,6 +158,7 @@ describe('nextState', () => {
         attemptAt: LATER,
         data: prev.data,
         fetched,
+        resetPassed: [],
         error: 'Claude Code could not refresh the usage.',
         backoffUntil: LATER + 3 * MIN,
         failureCount: 2,
@@ -168,6 +172,190 @@ describe('nextState', () => {
     assert.deepEqual(next.fetched, {});
     assert.equal(next.failureCount, 1);
     assert.equal(next.backoffUntil, NOW + 2 * MIN);
+  });
+});
+
+describe('nextState with a reset time passed in the answer', () => {
+  const POLL = 2 * 60_000;
+  const t = (time: string) => Date.parse(`2026-12-07T${time}Z`);
+  const SESSION_RESET = '2026-12-07T11:00:00.000Z';
+  const THURSDAY = '2026-12-10T00:00:00.000Z';
+  const at10 = { at: t('10:00:00'), unconfirmed: false };
+  /** At 10:00, a fresh answer gave the 5-hour session 40 % and the week 30 %. */
+  const start: SharedState = {
+    attemptAt: t('10:00:00'),
+    data: {
+      five_hour: { utilization: 40, resets_at: SESSION_RESET },
+      seven_day: { utilization: 30, resets_at: THURSDAY },
+    },
+    fetched: { five_hour: at10, seven_day: at10 },
+    resetPassed: [],
+    error: null,
+    backoffUntil: 0,
+    failureCount: 0,
+  };
+  /** At 11:30, a fresh answer whose 5-hour reset, 11:00, has passed. */
+  const sessionPassed = (weekly: number, weeklyReset = THURSDAY): Reading => ({
+    data: {
+      five_hour: { utilization: 55, resets_at: SESSION_RESET },
+      seven_day: { utilization: weekly, resets_at: weeklyReset },
+    },
+    fetchedAt: t('11:30:01'),
+    kind: 'fresh',
+    ageSeconds: null,
+    resetPassed: 'five_hour',
+  });
+
+  it("keeps the passed window and takes the other's changed usage, marked unconfirmed", () => {
+    assert.deepEqual(nextState(start, sessionPassed(33), t('11:30:00'), POLL), {
+      attemptAt: t('11:30:00'),
+      data: {
+        five_hour: { utilization: 40, resets_at: SESSION_RESET },
+        seven_day: { utilization: 33, resets_at: THURSDAY },
+      },
+      fetched: { five_hour: at10, seven_day: { at: t('11:30:01'), unconfirmed: true } },
+      resetPassed: ['five_hour'],
+      error: null,
+      backoffUntil: 0,
+      failureCount: 0,
+    });
+  });
+
+  it("keeps the other window's usage, time and mark when its % and reset are unchanged", () => {
+    const next = nextState(start, sessionPassed(30), t('11:30:00'), POLL);
+    assert.deepEqual(next.data, start.data);
+    assert.deepEqual(next.fetched, start.fetched);
+    assert.deepEqual(next.resetPassed, ['five_hour']);
+  });
+
+  it("takes the other window's moved reset when its % is unchanged, marked unconfirmed", () => {
+    const friday = '2026-12-11T09:00:00.000Z';
+    const next = nextState(start, sessionPassed(30, friday), t('11:30:00'), POLL);
+    assert.deepEqual(next.data, {
+      five_hour: { utilization: 40, resets_at: SESSION_RESET },
+      seven_day: { utilization: 30, resets_at: friday },
+    });
+    assert.deepEqual(next.fetched, {
+      five_hour: at10,
+      seven_day: { at: t('11:30:01'), unconfirmed: true },
+    });
+    assert.deepEqual(next.resetPassed, ['five_hour']);
+  });
+
+  it("takes the session's moved reset when the weekly reset has passed", () => {
+    const sessionMoved = '2026-12-07T13:00:00.000Z';
+    const weeklyPassed: Reading = {
+      data: {
+        five_hour: { utilization: 40, resets_at: sessionMoved },
+        seven_day: { utilization: 31, resets_at: '2026-12-07T09:00:00.000Z' },
+      },
+      fetchedAt: t('10:30:01'),
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: 'seven_day',
+    };
+    const next = nextState(start, weeklyPassed, t('10:30:00'), POLL);
+    assert.deepEqual(next.data, {
+      five_hour: { utilization: 40, resets_at: sessionMoved },
+      seven_day: { utilization: 30, resets_at: THURSDAY },
+    });
+    assert.deepEqual(next.fetched, {
+      five_hour: { at: t('10:30:01'), unconfirmed: true },
+      seven_day: at10,
+    });
+    assert.deepEqual(next.resetPassed, ['seven_day']);
+  });
+
+  it("takes the other window's usage when it went down", () => {
+    const next = nextState(start, sessionPassed(28), t('11:30:00'), POLL);
+    assert.equal(next.data?.seven_day?.utilization, 28);
+    assert.deepEqual(next.fetched.seven_day, { at: t('11:30:01'), unconfirmed: true });
+  });
+
+  it('counts as a success: ends a run of failures and its pause', () => {
+    const failing = { ...start, error: 'Timed out.', failureCount: 2, backoffUntil: t('11:40') };
+    const next = nextState(failing, sessionPassed(33), t('11:30:00'), POLL);
+    assert.equal(next.error, null);
+    assert.equal(next.failureCount, 0);
+    assert.equal(next.backoffUntil, 0);
+  });
+
+  it('clears the mark and every window time with the next consistent answer', () => {
+    const warned = nextState(start, sessionPassed(33), t('11:30:00'), POLL);
+    const consistent: Reading = {
+      data: {
+        five_hour: { utilization: 0, resets_at: null },
+        seven_day: { utilization: 33, resets_at: THURSDAY },
+      },
+      fetchedAt: t('11:32:01'),
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: null,
+    };
+    const next = nextState(warned, consistent, t('11:32:00'), POLL);
+    assert.deepEqual(next.data, consistent.data);
+    const at1132 = { at: t('11:32:01'), unconfirmed: false };
+    assert.deepEqual(next.fetched, { five_hour: at1132, seven_day: at1132 });
+    assert.deepEqual(next.resetPassed, []);
+  });
+
+  it('keeps the mark, the usage and the times through a failure', () => {
+    const warned = nextState(start, sessionPassed(33), t('11:30:00'), POLL);
+    const next = nextState(warned, { error: 'Claude Code /usage timed out.' }, t('11:32'), POLL);
+    assert.equal(next.error, 'Claude Code /usage timed out.');
+    assert.deepEqual(next.resetPassed, ['five_hour']);
+    assert.deepEqual(next.data, warned.data);
+    assert.deepEqual(next.fetched, warned.fetched);
+  });
+
+  it('keeps the mark of a window the next answer leaves out', () => {
+    const warned = nextState(start, sessionPassed(33), t('11:30:00'), POLL);
+    const weeklyOnly: Reading = {
+      data: { seven_day: { utilization: 34, resets_at: THURSDAY } },
+      fetchedAt: t('11:32:01'),
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: null,
+    };
+    const next = nextState(warned, weeklyOnly, t('11:32:00'), POLL);
+    assert.deepEqual(next.data, weeklyOnly.data);
+    assert.deepEqual(next.resetPassed, ['five_hour']);
+  });
+
+  it('marks the passed window without usage when it had none before', () => {
+    const next = nextState(null, { ...sessionPassed(6) }, t('11:30:00'), POLL);
+    assert.deepEqual(next.data, { seven_day: { utilization: 6, resets_at: THURSDAY } });
+    assert.deepEqual(next.fetched, { seven_day: { at: t('11:30:01'), unconfirmed: true } });
+    assert.deepEqual(next.resetPassed, ['five_hour']);
+  });
+
+  it('works the same with the weekly window passed', () => {
+    const weeklyPassed: Reading = {
+      data: {
+        five_hour: { utilization: 45, resets_at: SESSION_RESET },
+        seven_day: { utilization: 31, resets_at: '2026-12-07T09:00:00.000Z' },
+      },
+      fetchedAt: t('10:30:01'),
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: 'seven_day',
+    };
+    const next = nextState(start, weeklyPassed, t('10:30:00'), POLL);
+    assert.deepEqual(next.data, {
+      five_hour: { utilization: 45, resets_at: SESSION_RESET },
+      seven_day: { utilization: 30, resets_at: THURSDAY },
+    });
+    assert.deepEqual(next.fetched, {
+      five_hour: { at: t('10:30:01'), unconfirmed: true },
+      seven_day: at10,
+    });
+    assert.deepEqual(next.resetPassed, ['seven_day']);
+  });
+
+  it("clears the other window's mark even when its % is unchanged", () => {
+    const weeklyWarned = { ...start, resetPassed: ['seven_day' as const] };
+    const next = nextState(weeklyWarned, sessionPassed(30), t('11:30:00'), POLL);
+    assert.deepEqual(next.resetPassed, ['five_hour']);
   });
 });
 
@@ -188,6 +376,7 @@ describe('SharedCache', () => {
         five_hour: { at: NOW - 90_000, unconfirmed: false },
         seven_day: { at: NOW, unconfirmed: true },
       },
+      resetPassed: ['five_hour'],
     });
     new SharedCache(dir).write(written);
     assert.deepEqual(new SharedCache(dir).read(), written);

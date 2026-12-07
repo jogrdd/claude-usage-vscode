@@ -1,6 +1,6 @@
 // Reads the plan usage from the output of `claude -p /usage`: no `vscode` import, so it can be
 // unit-tested with plain Node.
-import type { UsageData } from './usage';
+import type { UsageData, WindowKey } from './usage';
 
 /**
  * Arguments that make Claude Code print its /usage report and exit. /usage is a local command:
@@ -146,6 +146,11 @@ export interface Reading {
   kind: Exclude<LogKind, 'failed'>;
   /** Age of a snapshot when the log gives it, else null. */
   ageSeconds: number | null;
+  /**
+   * The window whose reset time has passed in the report, when another window's has not: its
+   * usage in `data` is out of date. Null when no reset has passed.
+   */
+  resetPassed: WindowKey | null;
 }
 
 /** One request for the usage: when it ran, what it ran and what came of it. */
@@ -166,14 +171,15 @@ export interface Attempt {
 export const STALE_RESET_MARGIN_MS = 2 * 60_000;
 
 /** The windows checked for a passed reset, in order, with the name the error gives them. */
-const WINDOW_NAMES: readonly [string, string][] = [
+const WINDOW_NAMES: readonly [WindowKey, string][] = [
   ['five_hour', 'the 5-hour session'],
   ['seven_day', 'the weekly limit'],
 ];
 
 /**
  * Reads the usage from what `claude` run with USAGE_ARGS printed and when it ended. Throws an
- * Error whose message says why no usage could be read, or why the usage printed is out of date.
+ * Error whose message says why no usage could be read, or why the usage printed is out of date:
+ * every window it holds is past its reset time. A single window past it is named in the reading.
  */
 export function readUsage(stdout: string, stderr: string, endedAt: number): Reading {
   const msg = resultMessage(stdout);
@@ -187,16 +193,19 @@ export function readUsage(stdout: string, stderr: string, endedAt: number): Read
   const log = classifyLog(stderr);
   if (log.kind === 'failed') throw new Error('Claude Code could not refresh the usage.');
   const data = parseUsageText(text, endedAt);
-  for (const [key, name] of WINDOW_NAMES) {
+  const present = WINDOW_NAMES.filter(([key]) => data[key]);
+  const passed = present.filter(([key]) => {
     const reset = data[key]?.resets_at;
-    if (reset && Date.parse(reset) < endedAt - STALE_RESET_MARGIN_MS)
-      throw new Error(`Claude Code's usage is out of date: ${name}'s reset time has passed.`);
-  }
+    return reset != null && Date.parse(reset) < endedAt - STALE_RESET_MARGIN_MS;
+  });
+  if (passed.length && passed.length === present.length)
+    throw new Error(`Claude Code's usage is out of date: ${passed[0][1]}'s reset time has passed.`);
   return {
     data,
     fetchedAt: endedAt - (log.ageSeconds ?? 0) * 1000,
     kind: log.kind,
     ageSeconds: log.ageSeconds,
+    resetPassed: passed[0]?.[0] ?? null,
   };
 }
 
