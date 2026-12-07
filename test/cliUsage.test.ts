@@ -1,13 +1,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  USAGE_ARGS,
+  UsageRequester,
+  commandLine,
+  errorReport,
+  failureFrom,
   parseReset,
   parseUsageText,
   readUsage,
   resultMessage,
   stderrMessage,
+  usageArgs,
 } from '../src/cliUsage.ts';
+import type { ClaudeRun, UsageRunner } from '../src/cliUsage.ts';
 
 const NOW = Date.parse('2026-12-04T15:00:00Z');
 const iso = (s: string) => new Date(s).toISOString();
@@ -142,10 +147,6 @@ const SUCCESS = output(report('Dec 4, 7:10pm (UTC)', 'Dec 10, 11pm (UTC)'));
 const at = (s: string) => Date.parse(`2026-12-04T${s}Z`);
 
 describe('readUsage', () => {
-  it('asks Claude Code for its debug log', () => {
-    assert.ok(USAGE_ARGS.includes('--debug-to-stderr'));
-  });
-
   it('reads the result message, after any other line', () => {
     const stdout = `Warning: something\n${SUCCESS}\n`;
     assert.equal(readUsage(stdout, FRESH, at('15:18:07')).data.five_hour?.utilization, 4);
@@ -158,7 +159,9 @@ describe('readUsage', () => {
         seven_day: { utilization: 6, resets_at: iso('2026-12-10T23:00:00Z') },
       },
       fetchedAt: at('15:18:07'),
-      confirmed: true,
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: null,
     });
   });
 
@@ -169,7 +172,8 @@ describe('readUsage', () => {
       at('14:53:01'),
     );
     assert.equal(r.fetchedAt, at('14:52:24'));
-    assert.equal(r.confirmed, true);
+    assert.equal(r.kind, 'snapshot');
+    assert.equal(r.ageSeconds, 37);
   });
 
   it('dates a snapshot without a readable age at the end of the run', () => {
@@ -179,7 +183,8 @@ describe('readUsage', () => {
     ]) {
       const r = readUsage(SUCCESS, log(line), at('14:53:01'));
       assert.equal(r.fetchedAt, at('14:53:01'), line);
-      assert.equal(r.confirmed, true, line);
+      assert.equal(r.kind, 'snapshot', line);
+      assert.equal(r.ageSeconds, null, line);
     }
   });
 
@@ -187,7 +192,7 @@ describe('readUsage', () => {
     for (const stderr of ['', log('Org fast mode: disabled')]) {
       const r = readUsage(SUCCESS, stderr, at('15:18:07'));
       assert.equal(r.fetchedAt, at('15:18:07'));
-      assert.equal(r.confirmed, false);
+      assert.equal(r.kind, 'unconfirmed');
     }
   });
 
@@ -197,7 +202,7 @@ describe('readUsage', () => {
       log('[usage] fetchUtilization: 200 (cached=false) after 2 attempts'),
       at('15:18:07'),
     );
-    assert.equal(r.confirmed, true);
+    assert.equal(r.kind, 'fresh');
   });
 
   it('fails with a fixed message when the endpoint failed and the report holds saved usage', () => {
@@ -227,22 +232,59 @@ describe('readUsage', () => {
     );
   });
 
-  it('fails when a window reset more than 2 minutes before the end of the run', () => {
+  it('names the one window that reset more than 2 minutes before the end of the run', () => {
     const ended = at('15:10:00');
+    const session = readUsage(
+      output(report('Dec 4, 3pm (UTC)', 'Dec 10, 11pm (UTC)')),
+      FRESH,
+      ended,
+    );
+    assert.deepEqual(session, {
+      data: {
+        five_hour: { utilization: 4, resets_at: iso('2026-12-04T15:00:00Z') },
+        seven_day: { utilization: 6, resets_at: iso('2026-12-10T23:00:00Z') },
+      },
+      fetchedAt: ended,
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: 'five_hour',
+    });
+    const weekly = readUsage(
+      output(report('Dec 4, 7:10pm (UTC)', 'Dec 4, 3pm (UTC)')),
+      FRESH,
+      ended,
+    );
+    assert.equal(weekly.resetPassed, 'seven_day');
+    assert.equal(weekly.data.five_hour?.utilization, 4);
+  });
+
+  it('fails naming both windows when both reset more than 2 minutes before the end of the run', () => {
     assert.throws(
-      () => readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 10, 11pm (UTC)')), FRESH, ended),
+      () =>
+        readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, at('15:10:00')),
       {
-        message: "Claude Code's usage is out of date: the 5-hour session's reset time has passed.",
+        message: "Claude Code's usage is out of date: both reset times have passed.",
+        windows: ['five_hour', 'seven_day'],
       },
     );
-    assert.throws(
-      () => readUsage(output(report('Dec 4, 7:10pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, ended),
-      { message: "Claude Code's usage is out of date: the weekly limit's reset time has passed." },
-    );
-    assert.throws(
-      () => readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, ended),
-      /the 5-hour session's reset time has passed/,
-    );
+  });
+
+  it('fails naming the only window of the report when it reset more than 2 minutes before its end', () => {
+    const weeklyOnly = 'Current week (all models): 6% used · resets Dec 4, 3pm (UTC)';
+    assert.throws(() => readUsage(output(weeklyOnly), FRESH, at('15:10:00')), {
+      message: "Claude Code's usage is out of date: the weekly limit's reset time has passed.",
+      windows: ['seven_day'],
+    });
+  });
+
+  it('fails when the endpoint failed, whether a reset time has passed or not', () => {
+    const failed = log('Failed to load usage data: connect ECONNREFUSED 127.0.0.1:9');
+    for (const session of ['Dec 4, 3pm (UTC)', 'Dec 4, 7:10pm (UTC)'])
+      assert.throws(
+        () => readUsage(output(report(session, 'Dec 10, 11pm (UTC)')), failed, at('15:10:00')),
+        { message: 'Claude Code could not refresh the usage.' },
+        session,
+      );
   });
 
   it('adopts a window that reset 1 minute before the end of the run', () => {
@@ -299,5 +341,319 @@ describe('resultMessage', () => {
     assert.equal(resultMessage('no json here'), null);
     assert.equal(resultMessage('{"result":'), null);
     assert.equal(resultMessage('{} trailing'), null);
+  });
+});
+
+/** The arguments of a request with the debug log, and without it. */
+const WITH_LOG = [
+  '-p',
+  '/usage',
+  '--output-format',
+  'json',
+  '--no-session-persistence',
+  '--strict-mcp-config',
+  '--settings',
+  '{"disableAllHooks":true}',
+  '--debug-to-stderr',
+];
+const WITHOUT_LOG = WITH_LOG.filter((a) => a !== '--debug-to-stderr');
+const COMMAND_WITH_LOG =
+  `claude -p /usage --output-format json --no-session-persistence --strict-mcp-config ` +
+  `--settings '{"disableAllHooks":true}' --debug-to-stderr`;
+const COMMAND_WITHOUT_LOG = COMMAND_WITH_LOG.replace(' --debug-to-stderr', '');
+
+describe('usageArgs', () => {
+  it('asks Claude Code for its debug log last, or leaves it out', () => {
+    assert.deepEqual(usageArgs(true), WITH_LOG);
+    assert.deepEqual(usageArgs(false), WITHOUT_LOG);
+  });
+});
+
+describe('commandLine', () => {
+  it('quotes the arguments that hold spaces, quotes or braces', () => {
+    assert.equal(
+      commandLine('/opt/claude code/claude', WITH_LOG),
+      `'/opt/claude code/claude' -p /usage --output-format json --no-session-persistence ` +
+        `--strict-mcp-config --settings '{"disableAllHooks":true}' --debug-to-stderr`,
+    );
+  });
+
+  it('holds only the arguments given', () => {
+    assert.equal(commandLine('claude', WITHOUT_LOG), COMMAND_WITHOUT_LOG);
+  });
+});
+
+describe('UsageRequester', () => {
+  const START = at('15:18:05');
+  const UNKNOWN_OPTION = "error: unknown option '--debug-to-stderr'\n";
+  const refusal = { code: 1, signal: null, stdout: '', stderr: UNKNOWN_OPTION };
+  const silentReport = { code: 0, signal: null, stdout: SUCCESS, stderr: '' };
+  const freshReport = { code: 0, signal: null, stdout: SUCCESS, stderr: FRESH };
+  const signedOut = {
+    code: 1,
+    signal: null,
+    stdout: output('Invalid API key · Please run /login', { is_error: true }),
+    stderr: '',
+  };
+  const usage = {
+    five_hour: { utilization: 4, resets_at: iso('2026-12-04T19:10:00Z') },
+    seven_day: { utilization: 6, resets_at: iso('2026-12-10T23:00:00Z') },
+  };
+
+  /**
+   * A runner that answers the given runs in turn, each ending a second after the previous one,
+   * or rejects with the given error; it records the arguments of each call.
+   */
+  function fake(...runs: (Omit<ClaudeRun, 'endedAt'> | Error)[]) {
+    const calls: { bin: string; args: string[] }[] = [];
+    let endedAt = START;
+    const runner: UsageRunner = (bin, args) => {
+      calls.push({ bin, args: [...args] });
+      const next = runs.shift();
+      assert.ok(next, 'no run left');
+      if (next instanceof Error) return Promise.reject(next);
+      endedAt += 1000;
+      return Promise.resolve({ ...next, endedAt });
+    };
+    return { calls, requester: new UsageRequester(runner, () => START) };
+  }
+
+  it('makes a single run, with the debug log, when Claude Code knows it', async () => {
+    const { calls, requester } = fake(freshReport);
+    assert.deepEqual(await requester.attempt('claude'), {
+      startedAt: START,
+      endedAt: START + 1000,
+      command: COMMAND_WITH_LOG,
+      run: { ...freshReport, endedAt: START + 1000 },
+      outcome: {
+        data: usage,
+        fetchedAt: START + 1000,
+        kind: 'fresh',
+        ageSeconds: null,
+        resetPassed: null,
+      },
+    });
+    assert.deepEqual(calls, [{ bin: 'claude', args: WITH_LOG }]);
+  });
+
+  it('runs again at once without the debug log when Claude Code refuses it', async () => {
+    const { calls, requester } = fake(refusal, silentReport);
+    assert.deepEqual(await requester.attempt('claude'), {
+      startedAt: START,
+      endedAt: START + 2000,
+      command: COMMAND_WITHOUT_LOG,
+      run: { ...silentReport, endedAt: START + 2000 },
+      outcome: {
+        data: usage,
+        fetchedAt: START + 2000,
+        kind: 'unconfirmed',
+        ageSeconds: null,
+        resetPassed: null,
+      },
+      refused: { command: COMMAND_WITH_LOG, run: refusal },
+    });
+    assert.deepEqual(calls, [
+      { bin: 'claude', args: WITH_LOG },
+      { bin: 'claude', args: WITHOUT_LOG },
+    ]);
+  });
+
+  it('makes every later request without the debug log, whatever the binary', async () => {
+    const { calls, requester } = fake(refusal, silentReport, silentReport);
+    await requester.attempt('claude');
+    const later = await requester.attempt('/opt/claude/claude');
+    assert.deepEqual(calls.slice(2), [{ bin: '/opt/claude/claude', args: WITHOUT_LOG }]);
+    assert.equal(later.refused, undefined);
+    assert.equal(
+      later.command,
+      `/opt/claude/claude ${COMMAND_WITHOUT_LOG.slice('claude '.length)}`,
+    );
+    assert.equal('error' in later.outcome, false);
+  });
+
+  it('tries the debug log again in a new requester, as after a reload', async () => {
+    const first = fake(refusal, silentReport);
+    await first.requester.attempt('claude');
+    const { calls, requester } = fake(freshReport);
+    await requester.attempt('claude');
+    assert.deepEqual(calls, [{ bin: 'claude', args: WITH_LOG }]);
+  });
+
+  it('does not run again when another option is refused, and shows that error', async () => {
+    const otherOption = {
+      code: 1,
+      signal: null,
+      stdout: '',
+      stderr: "error: unknown option '--strict-mcp-config'\n",
+    };
+    const { calls, requester } = fake(otherOption);
+    const attempt = await requester.attempt('claude');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(attempt.outcome, {
+      error: "Claude Code exited with code 1: error: unknown option '--strict-mcp-config'",
+    });
+    assert.equal(attempt.refused, undefined);
+  });
+
+  for (const [failure, run] of [
+    [
+      'another option is refused',
+      { ...refusal, stderr: "error: unknown option '--strict-mcp-config'\n" },
+    ],
+    [
+      'the output holds a result naming the option',
+      { ...signedOut, stderr: 'Warning: --debug-to-stderr writes the debug log here\n' },
+    ],
+    ['the run was killed', { code: null, signal: 'SIGTERM', stdout: '', stderr: '' }],
+    ['Claude Code cannot be started', new Error('Claude Code not found on the PATH.')],
+  ] as const) {
+    it(`keeps the debug log for the next request when ${failure}`, async () => {
+      const { calls, requester } = fake(run, freshReport);
+      await requester.attempt('claude');
+      const next = await requester.attempt('claude');
+      assert.deepEqual(
+        calls.map((c) => c.args),
+        [WITH_LOG, WITH_LOG],
+      );
+      assert.equal(next.command, COMMAND_WITH_LOG);
+    });
+  }
+
+  it('gives the failure of the second run when it fails too', async () => {
+    const { calls, requester } = fake(refusal, signedOut);
+    const attempt = await requester.attempt('claude');
+    assert.equal(calls.length, 2);
+    assert.deepEqual(attempt.outcome, {
+      error: 'Claude Code /usage failed: Invalid API key · Please run /login',
+    });
+    assert.equal(attempt.command, COMMAND_WITHOUT_LOG);
+    assert.deepEqual(attempt.run, { ...signedOut, endedAt: START + 2000 });
+    assert.deepEqual(attempt.refused, { command: COMMAND_WITH_LOG, run: refusal });
+  });
+
+  it('does not run again when the output holds a result, even if the error names the option', async () => {
+    const { calls, requester } = fake({
+      ...signedOut,
+      stderr: 'Warning: --debug-to-stderr writes the debug log here\n',
+    });
+    const attempt = await requester.attempt('claude');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(attempt.outcome, {
+      error: 'Claude Code /usage failed: Invalid API key · Please run /login',
+    });
+  });
+
+  it('runs again when the option is named on a later line of the error', async () => {
+    const { calls, requester } = fake(
+      { ...refusal, stderr: `Warning: config file not found\n${UNKNOWN_OPTION}` },
+      silentReport,
+    );
+    const attempt = await requester.attempt('claude');
+    assert.deepEqual(
+      calls.map((c) => c.args),
+      [WITH_LOG, WITHOUT_LOG],
+    );
+    assert.equal('error' in attempt.outcome, false);
+  });
+
+  it('does not run again when the run was killed', async () => {
+    const { calls, requester } = fake({ code: null, signal: 'SIGTERM', stdout: '', stderr: '' });
+    const attempt = await requester.attempt('claude');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(attempt.outcome, { error: 'Claude Code /usage timed out.' });
+  });
+
+  it('fails without a run when Claude Code cannot be started', async () => {
+    const { calls, requester } = fake(new Error('Claude Code not found on the PATH.'));
+    assert.deepEqual(await requester.attempt('claude'), {
+      startedAt: START,
+      endedAt: START,
+      command: COMMAND_WITH_LOG,
+      run: undefined,
+      outcome: { error: 'Claude Code not found on the PATH.' },
+    });
+    assert.equal(calls.length, 1);
+  });
+});
+
+describe('errorReport', () => {
+  const AT = Date.parse('2026-12-04T15:18:05.000Z');
+
+  it('holds the time, command, error, exit, report and both outputs of a run', () => {
+    const stdout = output('Current session: 4% used\nCurrent week: 6% used\n');
+    const run = { code: 0, signal: null, stdout, stderr: 'debug line\n', endedAt: AT + 900 };
+    assert.equal(
+      errorReport('claude -p /usage', 'Claude Code could not refresh the usage.', AT, run),
+      `Claude Usage could not read the usage from Claude Code.
+
+Time:    2026-12-04T15:18:05.000Z
+Command: claude -p /usage
+Error:   Claude Code could not refresh the usage.
+Exit:    code 0
+
+--- Report ---
+Current session: 4% used
+Current week: 6% used
+
+--- Standard output ---
+${stdout}
+
+--- Standard error ---
+debug line
+`,
+    );
+  });
+
+  it('names the signal of a killed run and marks empty outputs', () => {
+    const run = { code: null, signal: 'SIGTERM' as const, stdout: '', stderr: '', endedAt: AT };
+    assert.equal(
+      errorReport('claude', 'Claude Code /usage timed out.', AT, run),
+      `Claude Usage could not read the usage from Claude Code.
+
+Time:    2026-12-04T15:18:05.000Z
+Command: claude
+Error:   Claude Code /usage timed out.
+Exit:    signal SIGTERM
+
+--- Standard output ---
+(empty)
+
+--- Standard error ---
+(empty)
+`,
+    );
+  });
+
+  it('has neither exit nor output when the command could not be started', () => {
+    assert.equal(
+      errorReport('claude', 'Claude Code not found on the PATH.', AT),
+      `Claude Usage could not read the usage from Claude Code.
+
+Time:    2026-12-04T15:18:05.000Z
+Command: claude
+Error:   Claude Code not found on the PATH.
+`,
+    );
+  });
+});
+
+describe('failureFrom', () => {
+  it('keeps the windows past their reset', () => {
+    let passed: unknown;
+    try {
+      readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, at('15:10:00'));
+    } catch (e) {
+      passed = e;
+    }
+    assert.deepEqual(failureFrom(passed), {
+      error: "Claude Code's usage is out of date: both reset times have passed.",
+      resetPassed: ['five_hour', 'seven_day'],
+    });
+  });
+
+  it('gives no window for any other error', () => {
+    assert.deepEqual(failureFrom(new Error('Claude Code /usage timed out.')), {
+      error: 'Claude Code /usage timed out.',
+    });
   });
 });

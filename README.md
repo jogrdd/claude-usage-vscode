@@ -55,8 +55,16 @@ its debug log, which tells fresh numbers from saved ones: saved numbers count as
 keeps its time. Numbers another Claude Code read a few seconds earlier show the time they were read. When the log does
 not say, the time reads `fetched ≤ 15:18:07` in the view and `fetched ≥ 3 min ago` on hover.
 
+The session and the week each keep their own time. When Claude Code answers with a reset time that has already passed,
+that window's numbers are out of date: it keeps its last usage and time, and shows `⚠ reset passed · not updated` in
+place of its reset. The other window still follows the answer, its time marked `≤`. When every reset has passed, the
+extension shows an error and each window gets the warning.
+
+**Claude Usage: Show request log** lists the last 10 requests, with what each one read or why it failed, and the clicks
+that made none; pick one to see everything Claude Code printed.
+
 - **Requirements**: Claude Code signed in with a Claude plan (Pro, Max…). An API key login has no plan limits to show.
-  A Claude Code too old to print its debug log (`--debug-to-stderr`) shows an error; tested with 2.1.337.
+  A Claude Code too old to print its debug log (`--debug-to-stderr`) still shows the usage, as `fetched ≤`.
 - **Which `claude`**: the one that comes with the Claude Code extension, else `claude` on the PATH. Set
   `claudePath` to use another one.
 - **How often**: every `pollSeconds` (default 120 s), once for all open VS Code windows that use the same Claude login.

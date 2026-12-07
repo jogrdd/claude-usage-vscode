@@ -11,19 +11,18 @@ import {
   WINDOWS,
   barStyle,
   fetchedSource,
-  fmtRemain,
   fmtWait,
   shownStates,
   simulationStep,
-  statusText,
   textBar,
   windowState,
 } from './usage';
-import type { Level, StatusParts, Thresholds, UsageData } from './usage';
-import { SharedCache, isFresh, nextState } from './sharedCache';
-import type { SharedState } from './sharedCache';
-import { USAGE_ARGS, readUsage, resultMessage, stderrMessage } from './cliUsage';
-import type { ClaudeRun, Reading } from './cliUsage';
+import type { Level, StatusParts, Thresholds, UsageData, WindowKey } from './usage';
+import { SharedCache, sharedFetch } from './sharedCache';
+import type { SharedState, WindowFetches } from './sharedCache';
+import { DEBUG_LOG_ARG, UsageRequester } from './cliUsage';
+import type { ClaudeRun } from './cliUsage';
+import { entryLine, entryText, entryTime } from './requestLog';
 import {
   DEFAULT_SETTINGS,
   answerDelay,
@@ -35,6 +34,8 @@ import {
   writeSettings,
 } from './testProxy';
 import { registerTestProxyCommands } from './testProxyCommands';
+import { SHOW_ERROR_COMMAND, SHOW_ERROR_LINK, mdText, statusItem } from './statusBar';
+import type { ItemContext } from './statusBar';
 import { viewDesign } from './view';
 import type { ViewMessage } from './view';
 import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
@@ -67,13 +68,14 @@ let statusItems: vscode.StatusBarItem[] = [];
 let view: vscode.WebviewView | undefined;
 let lastData: UsageData | null = null;
 let lastError: string | null = null;
-let lastFetch = 0;
-/** Whether lastFetch is only the latest time the usage may have been read. */
-let lastUnconfirmed = false;
+/** When each window of lastData was read. */
+let lastFetched: WindowFetches = {};
+/** The windows whose reset time had passed in the answer, so their usage was not updated. */
+let lastResetPassed: WindowKey[] = [];
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
-/** Shared with the other windows; unset only if the extension storage cannot be used. */
-let shared: SharedCache | undefined;
+/** Shared with the other windows; set by openShared() at activation. */
+let shared!: SharedCache;
 /** Stops watching the shared file. */
 let unwatch: (() => void) | undefined;
 /** Last state this window wrote or read, used when the shared file is missing. */
@@ -92,8 +94,8 @@ let barStyleTrial: string | undefined;
  * with the scenario chosen through its commands (src/testProxy.ts) instead of running `claude`.
  */
 let proxyOn = false;
-/** Runs `claude -p /usage`, or asks the test proxy; chosen at activation. */
-let runUsage: (bin: string) => Promise<ClaudeRun> = runClaudeUsage;
+/** Requests the usage from `claude`, or from the test proxy; built at activation. */
+let requester: UsageRequester;
 /** The last reset of the testing environment this window started over from. */
 let knownResetAt: string | null = null;
 
@@ -126,11 +128,11 @@ function notFoundMessage(bin: string): string {
   return `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`;
 }
 
-/** Runs `claude -p /usage`; rejects only if it cannot be started. */
-function runClaudeUsage(bin: string): Promise<ClaudeRun> {
+/** Runs `claude` with `args`; rejects only if it cannot be started. */
+function runClaudeUsage(bin: string, args: readonly string[]): Promise<ClaudeRun> {
   return new Promise((resolve, reject) => {
     // stdin closed: otherwise claude waits 3 s for piped input.
-    const child = spawn(bin, USAGE_ARGS, {
+    const child = spawn(bin, args, {
       cwd: os.homedir(),
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: USAGE_TIMEOUT_MS,
@@ -162,50 +164,18 @@ function devDir(): string {
 }
 
 /** Answers as runClaudeUsage does, with the test proxy's scenario. */
-async function runTestProxy(bin: string): Promise<ClaudeRun> {
+async function runTestProxy(bin: string, args: readonly string[]): Promise<ClaudeRun> {
   const settings = readSettings(devDir());
   const { scenario } = settings;
-  if (scenario === 'passthrough') return runClaudeUsage(bin);
+  if (scenario === 'passthrough') return runClaudeUsage(bin, args);
   const callAt = Date.now();
   await new Promise((resolve) => setTimeout(resolve, answerDelay(Math.random())));
   if (scenario === 'notFound') throw new Error(notFoundMessage(bin));
   // Claude Code prints its times in the zone of the extension host, whose environment it gets.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return { ...scenarioRun(scenario, settings, callAt, zone, devDir()), endedAt: Date.now() };
-}
-
-/** The usage in what `claude -p /usage` printed. Throws an Error that says why there is none. */
-function usageFrom(run: ClaudeRun): Reading {
-  // The timeout kills the process with SIGTERM.
-  if (run.signal === 'SIGTERM') throw new Error('Claude Code /usage timed out.');
-  // A failure still prints its JSON result when it can: then the parser reports it.
-  if (run.code !== 0 && !run.stdout.trim()) {
-    // The debug log fills the standard error: the reason is the first line outside it.
-    const why = stderrMessage(run.stderr) || 'no output';
-    throw new Error(`Claude Code exited with ${run.signal ?? `code ${run.code}`}: ${why}`);
-  }
-  return readUsage(run.stdout, run.stderr, run.endedAt);
-}
-
-/** The contents of the error file: the error, the command and everything it printed. */
-function errorReport(bin: string, error: string, at: number, run?: ClaudeRun): string {
-  const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
-  const lines = [
-    'Claude Usage could not read the usage from Claude Code.',
-    '',
-    `Time:    ${new Date(at).toISOString()}`,
-    `Command: ${[bin, ...USAGE_ARGS].map(quote).join(' ')}`,
-    `Error:   ${error}`,
-  ];
-  if (run) {
-    lines.push(`Exit:    ${run.signal ? `signal ${run.signal}` : `code ${run.code}`}`);
-    // The report's text, with its line breaks, which the JSON escapes.
-    const result = resultMessage(run.stdout)?.result;
-    if (typeof result === 'string') lines.push('', '--- Report ---', result.trimEnd());
-    lines.push('', '--- Standard output ---', run.stdout.trimEnd() || '(empty)');
-    lines.push('', '--- Standard error ---', run.stderr.trimEnd() || '(empty)');
-  }
-  return lines.join('\n') + '\n';
+  const withDebugLog = args.includes(DEBUG_LOG_ARG);
+  const run = scenarioRun(scenario, settings, callAt, zone, devDir(), withDebugLog);
+  return { ...run, endedAt: Date.now() };
 }
 
 /** Runs every window through one simulated cycle, then shows the real usage again. */
@@ -231,14 +201,14 @@ function pollMs(): number {
 }
 
 function readState(): SharedState | null {
-  return shared?.read() ?? lastState;
+  return shared.read() ?? lastState;
 }
 
 function adopt(state: SharedState): void {
   lastState = state;
   lastData = state.data;
-  lastFetch = state.dataAt;
-  lastUnconfirmed = state.dataUnconfirmed;
+  lastFetched = state.fetched;
+  lastResetPassed = state.resetPassed;
   lastError = state.error;
 }
 
@@ -248,50 +218,18 @@ function adopt(state: SharedState): void {
  * by the window that takes the lock. The others get the result when the state file changes.
  */
 async function fetchUsage(force = false): Promise<void> {
-  const minAge = force ? FORCED_MIN_AGE_MS : pollMs();
-  let state = readState();
-  if (isFresh(state, minAge, force) && state) {
-    adopt(state);
-    return render();
-  }
-  if (shared && !shared.tryLock()) return; // another window is making the request
-  try {
-    // That window may have finished between the read and the lock.
-    state = readState();
-    if (isFresh(state, minAge, force) && state) {
-      adopt(state);
-      return render();
-    }
-    const next = await request(state);
-    shared?.write(next);
-    adopt(next);
-  } finally {
-    shared?.unlock();
-  }
+  const baseMs = pollMs();
+  const minAgeMs = force ? FORCED_MIN_AGE_MS : baseMs;
+  const host = { readState, attempt: () => requester.attempt(claudeBinary()) };
+  const state = await sharedFetch(shared, host, { force, minAgeMs, baseMs, now: Date.now() });
+  if (!state) return;
+  adopt(state);
   render();
-}
-
-/** Asks Claude Code for the usage; a failure keeps the usage of `prev`. */
-async function request(prev: SharedState | null): Promise<SharedState> {
-  const now = Date.now();
-  const bin = claudeBinary();
-  let run: ClaudeRun | undefined;
-  try {
-    run = await runUsage(bin);
-    return nextState(prev, usageFrom(run), now, pollMs());
-  } catch (e) {
-    // Whatever the cause (Claude Code missing, signed out, rate limited, a report worded
-    // differently…), each failure in a row makes every window wait longer before the next try.
-    // The wait is added when rendering, as a countdown: see errorText().
-    const error = (e as Error).message;
-    shared?.writeError(errorReport(bin, error, now, run));
-    return nextState(prev, { error }, now, pollMs());
-  }
 }
 
 /** Shows at once what another window received. */
 function onSharedChange(): void {
-  const state = shared?.read();
+  const state = shared.read();
   if (!state) return;
   adopt(state);
   render();
@@ -302,8 +240,8 @@ function startOver(): void {
   openShared();
   lastState = null;
   lastData = null;
-  lastFetch = 0;
-  lastUnconfirmed = false;
+  lastFetched = {};
+  lastResetPassed = [];
   lastError = null;
   render();
   void fetchUsage();
@@ -315,7 +253,7 @@ function startOver(): void {
  * when they see the new reset time in the proxy's settings.
  */
 function resetTestingEnvironment(): void {
-  shared?.clear();
+  shared.clear();
   knownResetAt = new Date().toISOString();
   writeSettings(devDir(), { ...DEFAULT_SETTINGS, resetAt: knownResetAt });
   startOver();
@@ -404,12 +342,6 @@ const LEVEL_COLOR: Record<Level, string | undefined> = {
 };
 
 // ---------- rendering ----------
-const SHOW_ERROR_COMMAND = 'claudeUsage.showLastError';
-const SHOW_ERROR_LINK = `[Show details](command:${SHOW_ERROR_COMMAND})`;
-
-/** Markdown that shows `s` as is, e.g. an error that holds a path with underscores. */
-const mdText = (s: string): string => s.replace(/[\\`*_{}[\]()#+\-.!|<>]/g, '\\$&');
-
 /** A tooltip whose links may run only the command that opens the error file. */
 function tooltip(markdown: string): vscode.MarkdownString {
   const md = new vscode.MarkdownString(markdown);
@@ -419,12 +351,35 @@ function tooltip(markdown: string): vscode.MarkdownString {
 
 /** Opens what Claude Code printed the last time the usage could not be read. */
 async function showLastError(): Promise<void> {
-  const file = shared?.errorFile;
-  if (!file || !fs.existsSync(file)) {
+  const file = shared.errorFile;
+  if (!fs.existsSync(file)) {
     void vscode.window.showInformationMessage('Claude Usage: no failure recorded.');
     return;
   }
   await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true });
+}
+
+/** Scheme of the read-only documents that show an entry of the request log. */
+const LOG_SCHEME = 'claude-usage-log';
+/** Text of the log documents opened, by URI. */
+const logTexts = new Map<string, string>();
+
+/** Lists the last requests, newest first, and opens the one picked. */
+async function showRequestLog(): Promise<void> {
+  const entries = shared.log.list();
+  if (!entries.length) {
+    void vscode.window.showInformationMessage('Claude Usage: no request recorded.');
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    entries.map((entry) => ({ label: entryLine(entry), entry })),
+    { title: 'Claude Usage: last requests, newest first (times in UTC)' },
+  );
+  if (!picked) return;
+  const time = new Date(entryTime(picked.entry)).toISOString();
+  const uri = vscode.Uri.from({ scheme: LOG_SCHEME, path: `/Request ${time}.txt` });
+  logTexts.set(uri.toString(), entryText(picked.entry));
+  await vscode.window.showTextDocument(uri, { preview: true });
 }
 
 /** The error, with the time left before the next request while the pause after failures lasts. */
@@ -441,65 +396,65 @@ function render(): void {
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
   const step = preview && simulationStep(now - preview.start, PREVIEW_PERIOD_MS, preview.start);
-  const data = step ? step.data : lastData;
   const error = step ? null : errorText(now);
   const { states, placeholder } = shownStates(
-    WINDOWS.map((w) => windowState(w, data, limits, days, step ? step.clock[w.key] : now)),
+    WINDOWS.map((w) =>
+      step
+        ? windowState(w, step.data, null, false, limits, days, step.clock[w.key])
+        : windowState(
+            w,
+            lastData,
+            lastFetched[w.key] ?? null,
+            lastResetPassed.includes(w.key),
+            limits,
+            days,
+            now,
+          ),
+    ),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
-  const source = preview
-    ? `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left`
-    : fetchedSource(lastFetch, lastUnconfirmed, now);
-  const click = preview ? 'end the preview' : 'refresh';
-  const beaker = preview || proxyOn ? '$(beaker) ' : '';
-  const proxyLine = proxyOn
-    ? `\n\nTest proxy: ${mdText(scenarioLabel(readSettings(devDir()).scenario))}`
-    : '';
+  const shown: ItemContext = {
+    parts,
+    style,
+    error,
+    source: preview ? `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left` : null,
+    click: preview ? 'end the preview' : 'refresh',
+    beaker: !!preview || proxyOn,
+    proxyLine: proxyOn
+      ? `\n\nTest proxy: ${mdText(scenarioLabel(readSettings(devDir()).scenario))}`
+      : '',
+    now,
+  };
 
   states.forEach((st, i) => {
     const item = statusItems[i];
     if (!st) {
       // While the 5-hour session has no data, its item shows the loading or warning placeholder.
       if (i === 0 && placeholder) {
+        const beaker = shown.beaker ? '$(beaker) ' : '';
         item.text = `${beaker}${error ? '$(warning)' : '$(sync~spin)'} Claude usage`;
         item.color = undefined;
         item.tooltip = tooltip(
-          (error ? `⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}` : 'Loading…') + proxyLine,
+          (error ? `⚠ ${mdText(error)}\n\n${SHOW_ERROR_LINK}` : 'Loading…') + shown.proxyLine,
         );
         item.show();
       } else item.hide();
       return;
     }
-    const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
-    // The warning marks usage that may be out of date. Each item gets it: the user may hide either.
-    item.text = `${beaker}${error ? '$(warning) ' : ''}${statusText(st, parts, style)}`;
+    const content = statusItem(st, shown);
+    item.text = content.text;
     const color = LEVEL_COLOR[st.level];
     item.color = color ? new vscode.ThemeColor(color) : undefined;
-    const pace =
-      st.time == null
-        ? '—'
-        : (st.used - st.time >= 0 ? '+' : '') + (st.used - st.time).toFixed(0) + ' pts';
-    item.tooltip = tooltip(
-      `**Claude ${st.label === '5h' ? '5-hour session' : 'weekly'} limit**\n\n` +
-        `- Usage: **${st.used.toFixed(1)}%**\n` +
-        `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n` +
-        `- Pace: ${pace}\n\n` +
-        `_${source[0].toUpperCase()}${source.slice(1)} · click to ${click}_` +
-        (error ? `\n\n⚠ ${mdText(error)} · ${SHOW_ERROR_LINK}` : '') +
-        proxyLine,
-    );
+    item.tooltip = tooltip(content.tooltip);
     item.show();
   });
 
-  const fetchedAt = preview || !lastFetch ? null : lastFetch;
   if (view)
     void view.webview.postMessage({
       design: viewDesign(cfg('view.design')),
       states,
       error,
-      source,
-      fetchedAt,
-      fetchedUnconfirmed: lastUnconfirmed,
+      source: shown.source || fetchedSource(null),
     } satisfies ViewMessage);
 }
 
@@ -618,7 +573,7 @@ function createStatusItems(): void {
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
   proxyOn = context.extensionMode === vscode.ExtensionMode.Development;
-  runUsage = proxyOn ? runTestProxy : runClaudeUsage;
+  requester = new UsageRequester(proxyOn ? runTestProxy : runClaudeUsage);
   createStatusItems();
 
   context.subscriptions.push(
@@ -630,6 +585,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('claudeUsage.preview', startPreview),
     vscode.commands.registerCommand('claudeUsage.chooseBarStyle', chooseBarStyle),
     vscode.commands.registerCommand(SHOW_ERROR_COMMAND, showLastError),
+    vscode.commands.registerCommand('claudeUsage.showRequestLog', showRequestLog),
+    vscode.workspace.registerTextDocumentContentProvider(LOG_SCHEME, {
+      provideTextDocumentContent: (uri) => logTexts.get(uri.toString()) ?? '',
+    }),
     vscode.window.registerWebviewViewProvider('claudeUsage.view', {
       resolveWebviewView(v) {
         view = v;

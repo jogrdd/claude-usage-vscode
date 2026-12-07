@@ -10,6 +10,8 @@ export interface WindowDef {
   byDay: boolean;
 }
 
+export type WindowKey = WindowDef['key'];
+
 export const WINDOWS: readonly WindowDef[] = [
   { key: 'five_hour', label: '5h', seconds: 5 * 3600, byDay: false },
   { key: 'seven_day', label: '7d', seconds: 7 * 86400, byDay: true },
@@ -23,6 +25,14 @@ export interface UsageWindowData {
 
 /** Usage of each window, keyed by WindowDef.key. */
 export type UsageData = Partial<Record<string, UsageWindowData | null>>;
+
+/** When a window's usage was read. */
+export interface WindowFetch {
+  /** Epoch ms; unconfirmed, the latest time it may have been read. */
+  at: number;
+  /** Whether Claude Code's debug log did not tell if the usage was read just now. */
+  unconfirmed: boolean;
+}
 
 /** under: usage at or below elapsed time; ok/warn/bad: above it, by how far. */
 export type Level = 'under' | 'ok' | 'warn' | 'bad';
@@ -51,8 +61,8 @@ export function levelFor(used: number, time: number | null, t: Thresholds): Leve
 }
 
 export interface WindowState extends WindowDef {
-  /** Usage of the window, 0–100. */
-  used: number;
+  /** Usage of the window, 0–100; null when its reset passed before any usage was kept. */
+  used: number | null;
   /**
    * Elapsed time of the window, 0–100, or null when the reset time is unknown. Weighted by day of
    * the week for a window `byDay`.
@@ -63,18 +73,41 @@ export interface WindowState extends WindowDef {
   level: Level;
   /** The days of a window `byDay` on its bar; null for another window or an unknown reset time. */
   days: DaySegment[] | null;
+  /** When its usage was read; null if never, or in the preview. */
+  fetch: WindowFetch | null;
+  /** Its reset time had passed in Claude Code's answer, so its usage was not updated. */
+  resetPassed: boolean;
 }
 
-/** Build the display model for one window; `calendar` weights the days of a window `byDay`. */
+/**
+ * Build the display model for one window from the usage, when the window's usage was read and
+ * whether its reset time had passed in the answer; `calendar` weights the days of a window
+ * `byDay`. Null when the window has no usage, unless its reset time had passed: it then shows
+ * without usage.
+ */
 export function windowState(
   w: WindowDef,
   data: UsageData | null,
+  fetch: WindowFetch | null,
+  resetPassed: boolean,
   thresholds: Thresholds = DEFAULT_THRESHOLDS,
   calendar: WeekCalendar,
   now = Date.now(),
 ): WindowState | null {
   const d = data?.[w.key];
-  if (!d || d.utilization == null) return null;
+  if (!d || d.utilization == null)
+    return resetPassed
+      ? {
+          ...w,
+          used: null,
+          time: null,
+          remain: null,
+          level: 'under',
+          days: null,
+          fetch,
+          resetPassed,
+        }
+      : null;
   const used = Math.max(0, Math.min(100, Number(d.utilization)));
   let time: number | null = null;
   let remain: number | null = null;
@@ -85,7 +118,8 @@ export function windowState(
     if (w.byDay) ({ time, days } = weightWindow(reset, w.seconds, calendar, now));
     else time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
   }
-  return { ...w, used, time, remain, level: levelFor(used, time, thresholds), days };
+  const level = levelFor(used, time, thresholds);
+  return { ...w, used, time, remain, level, days, fetch, resetPassed };
 }
 
 /**
@@ -148,14 +182,15 @@ export function fmtAgo(ms: number): string {
 }
 
 /**
- * When the usage was fetched, as the status bar's tooltip shows it; `fetchedAt` is 0 if never.
- * Unconfirmed, `fetchedAt` is the latest time it may have been read: the age is a lower bound,
- * "≥ 0 min ago" rather than "just now".
+ * When a window's usage was fetched, as the status bar's tooltip shows it. Unconfirmed, the
+ * time is the latest it may have been read: the age is a lower bound, "≥ 0 min ago" rather
+ * than "just now".
  */
-export function fetchedSource(fetchedAt: number, unconfirmed: boolean, now = Date.now()): string {
-  if (!fetchedAt) return 'fetched never';
-  if (!unconfirmed) return `fetched ${fmtAgo(now - fetchedAt)}`;
-  return `fetched ≥ ${now - fetchedAt < 60_000 ? '0 min ago' : fmtAgo(now - fetchedAt)}`;
+export function fetchedSource(fetch: WindowFetch | null, now = Date.now()): string {
+  if (!fetch) return 'fetched never';
+  const age = now - fetch.at;
+  if (!fetch.unconfirmed) return `fetched ${fmtAgo(age)}`;
+  return `fetched ≥ ${age < 60_000 ? '0 min ago' : fmtAgo(age)}`;
 }
 
 /** Glyphs of a text bar; the time marker takes a different glyph over the usage fill. */
@@ -206,7 +241,7 @@ export function barStyle(id: string | undefined): BarStyle {
 }
 
 export function textBar(
-  st: Pick<WindowState, 'used' | 'time'>,
+  st: { used: number; time: number | null },
   style: BarStyle = BAR_STYLES[DEFAULT_BAR_STYLE],
   width = 10,
 ): string {
@@ -229,14 +264,18 @@ export interface StatusParts {
 
 export const DEFAULT_STATUS_PARTS: StatusParts = { bar: true, used: true, time: true };
 
-/** Status bar text for one window, e.g. `5h ████┃█░░░░ 62% ⏱40%`. */
+/**
+ * Status bar text for one window, e.g. `5h ████┃█░░░░ 62% ⏱40%`; `5h —` for a window without
+ * usage.
+ */
 export function statusText(
   st: Pick<WindowState, 'label' | 'used' | 'time'>,
   parts: StatusParts = DEFAULT_STATUS_PARTS,
   style?: BarStyle,
 ): string {
+  if (st.used == null) return `${st.label} —`;
   const out = [st.label];
-  if (parts.bar) out.push(textBar(st, style));
+  if (parts.bar) out.push(textBar({ used: st.used, time: st.time }, style));
   if (parts.used) out.push(`${Math.round(st.used)}%`);
   if (parts.time) out.push(`⏱${st.time == null ? '—' : `${Math.round(st.time)}%`}`);
   return out.join(' ');

@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { zonedTime } from './cliUsage.ts';
 import type { ClaudeRun } from './cliUsage.ts';
-import { writeAtomic } from './sharedCache.ts';
+import { writeAtomic } from './atomicFile.ts';
 
 /** The scenarios the proxy can answer with, in the order they are offered. */
 export const SCENARIOS = [
@@ -39,7 +39,7 @@ export const SCENARIOS = [
   {
     id: 'oldClaude',
     label: 'Old Claude Code',
-    detail: 'Exits with code 1: unknown option --debug-to-stderr',
+    detail: 'Refuses --debug-to-stderr; without it, a report with no debug log',
   },
   { id: 'signedOut', label: 'Signed out', detail: 'An error result: Invalid API key' },
   { id: 'timedOut', label: 'Timed out', detail: 'Killed by the timeout' },
@@ -57,11 +57,14 @@ export function scenarioLabel(id: ScenarioId): string {
 /** What the proxy answers with, shared by the windows of the development host. */
 export interface ProxySettings {
   scenario: ScenarioId;
-  /** Usage % of each window; null for the default. */
-  sessionUsed: number | null;
+  /** Usage % of each window; null for the weekly default. */
+  sessionUsed: number;
   weeklyUsed: number | null;
-  /** Reset time of each window (epoch ms); null for the default, `none` for no session reset. */
-  sessionReset: number | 'none' | null;
+  /**
+   * Reset time of each window (epoch ms); `none` for a session that has not started, null for the
+   * weekly default.
+   */
+  sessionReset: number | 'none';
   weeklyReset: number | null;
   /** Seconds between usage requests, except in passthrough; null for the default. */
   pollSeconds: number | null;
@@ -71,9 +74,9 @@ export interface ProxySettings {
 
 export const DEFAULT_SETTINGS: ProxySettings = {
   scenario: 'success',
-  sessionUsed: null,
+  sessionUsed: 0,
   weeklyUsed: null,
-  sessionReset: null,
+  sessionReset: 'none',
   weeklyReset: null,
   pollSeconds: null,
   resetAt: null,
@@ -106,9 +109,9 @@ export function readSettings(dir: string): ProxySettings {
   const scenario = SCENARIOS.find((s) => s.id === f.scenario)?.id;
   return {
     scenario: scenario ?? DEFAULT_SETTINGS.scenario,
-    sessionUsed: percent(f.sessionUsed),
+    sessionUsed: percent(f.sessionUsed) ?? DEFAULT_SETTINGS.sessionUsed,
     weeklyUsed: percent(f.weeklyUsed),
-    sessionReset: f.sessionReset === 'none' ? 'none' : time(f.sessionReset),
+    sessionReset: time(f.sessionReset) ?? DEFAULT_SETTINGS.sessionReset,
     weeklyReset: time(f.weeklyReset),
     pollSeconds:
       typeof f.pollSeconds === 'number' &&
@@ -162,9 +165,7 @@ export function answerDelay(random: number): number {
   return 500 + random * 1000;
 }
 
-const DEFAULT_SESSION_USED = 4;
 const DEFAULT_WEEKLY_USED = 6;
-const DEFAULT_SESSION_RESET_MS = 3 * 3600_000;
 const DEFAULT_WEEKLY_RESET_MS = 4 * 86400_000;
 
 /** A time as /usage prints it, cut to the minute: `Dec 4, 7:10pm (UTC)`, `Dec 10, 11pm (UTC)`. */
@@ -187,13 +188,12 @@ export function printedTime(epoch: number, zone: string): string {
  * reset, one that has not started, prints none.
  */
 export function simulatedReport(s: ProxySettings, callAt: number, zone: string): string {
-  const sessionReset = s.sessionReset ?? callAt + DEFAULT_SESSION_RESET_MS;
   const weeklyReset = s.weeklyReset ?? callAt + DEFAULT_WEEKLY_RESET_MS;
   const resets = (t: number | 'none') => (t === 'none' ? '' : ` · resets ${printedTime(t, zone)}`);
   return [
     'You are currently using your subscription to power your Claude Code usage',
     '',
-    `Current session: ${s.sessionUsed ?? DEFAULT_SESSION_USED}% used${resets(sessionReset)}`,
+    `Current session: ${s.sessionUsed}% used${resets(s.sessionReset)}`,
     `Current week (all models): ${s.weeklyUsed ?? DEFAULT_WEEKLY_USED}% used${resets(weeklyReset)}`,
   ].join('\n');
 }
@@ -238,7 +238,9 @@ export function customRun(dir: string): ProxyRun {
 
 /**
  * What `claude` would print for a call at `callAt` in `scenario`, with the values of `s` and
- * report times printed in `zone`; the custom scenario reads its files in `dir`.
+ * report times printed in `zone`; the custom scenario reads its files in `dir`. `withDebugLog`
+ * says whether the call asked for the debug log: without it, as Claude Code, the answer has
+ * nothing on standard error.
  */
 export function scenarioRun(
   scenario: SimulatedScenario,
@@ -246,6 +248,20 @@ export function scenarioRun(
   callAt: number,
   zone: string,
   dir: string,
+  withDebugLog: boolean,
+): ProxyRun {
+  const run = loggedRun(scenario, s, callAt, zone, dir, withDebugLog);
+  return withDebugLog ? run : { ...run, stderr: '' };
+}
+
+/** What `claude` would print for the call, as scenarioRun() says, debug log included. */
+function loggedRun(
+  scenario: SimulatedScenario,
+  s: ProxySettings,
+  callAt: number,
+  zone: string,
+  dir: string,
+  withDebugLog: boolean,
 ): ProxyRun {
   const report = (...lines: string[]): ProxyRun => ({
     code: 0,
@@ -270,12 +286,15 @@ export function scenarioRun(
     case 'silentLog':
       return report();
     case 'oldClaude':
-      return {
-        code: 1,
-        signal: null,
-        stdout: '',
-        stderr: debugLog(callAt, []) + "error: unknown option '--debug-to-stderr'\n",
-      };
+      // It stops while reading its arguments, before writing any debug line.
+      if (withDebugLog)
+        return {
+          code: 1,
+          signal: null,
+          stdout: '',
+          stderr: "error: unknown option '--debug-to-stderr'\n",
+        };
+      return report();
     case 'signedOut':
       return {
         code: 1,

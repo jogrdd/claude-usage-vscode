@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseUsageText, readUsage, stderrMessage } from '../src/cliUsage.ts';
+import { parseUsageText, readUsage } from '../src/cliUsage.ts';
 import {
   CUSTOM_STDERR,
   CUSTOM_STDOUT,
@@ -32,8 +32,9 @@ const settings = (over: Partial<ProxySettings> = {}): ProxySettings => ({
   ...DEFAULT_SETTINGS,
   ...over,
 });
+/** The answer to a call that asks for the debug log, as the extension first does. */
 const run = (scenario: SimulatedScenario, over: Partial<ProxySettings> = {}, dir = '/nowhere') =>
-  scenarioRun(scenario, settings(over), CALL, 'UTC', dir);
+  scenarioRun(scenario, settings(over), CALL, 'UTC', dir, true);
 const read = (scenario: SimulatedScenario, over: Partial<ProxySettings> = {}) => {
   const r = run(scenario, over);
   return readUsage(r.stdout, r.stderr, END);
@@ -46,11 +47,13 @@ describe('scenarioRun', () => {
     assert.equal(r.code, 0);
     assert.deepEqual(read('success'), {
       data: {
-        five_hour: { utilization: 4, resets_at: '2026-12-06T18:18:00.000Z' },
+        five_hour: { utilization: 0, resets_at: null },
         seven_day: { utilization: 6, resets_at: '2026-12-10T15:18:00.000Z' },
       },
       fetchedAt: END,
-      confirmed: true,
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: null,
     });
   });
 
@@ -63,13 +66,15 @@ describe('scenarioRun', () => {
   it('dates a snapshot 37 s before the end of the run', () => {
     const r = read('snapshot');
     assert.equal(r.fetchedAt, END - 37_000);
-    assert.equal(r.confirmed, true);
+    assert.equal(r.kind, 'snapshot');
+    assert.equal(r.ageSeconds, 37);
   });
 
   it('dates a snapshot without age at the end of the run', () => {
     const r = read('snapshotNoAge');
     assert.equal(r.fetchedAt, END);
-    assert.equal(r.confirmed, true);
+    assert.equal(r.kind, 'snapshot');
+    assert.equal(r.ageSeconds, null);
   });
 
   it('fails with the fixed sentence when the endpoint failed or answered without usage', () => {
@@ -81,14 +86,58 @@ describe('scenarioRun', () => {
   it('reads a silent log as unconfirmed usage', () => {
     const r = read('silentLog');
     assert.equal(r.fetchedAt, END);
-    assert.equal(r.confirmed, false);
+    assert.equal(r.kind, 'unconfirmed');
   });
 
-  it('exits with code 1 and the unknown option as an old Claude Code does', () => {
-    const r = run('oldClaude');
-    assert.equal(r.code, 1);
-    assert.equal(r.stdout, '');
-    assert.equal(stderrMessage(r.stderr), "error: unknown option '--debug-to-stderr'");
+  it('refuses the debug log as an old Claude Code does: code 1 and only the error line', () => {
+    assert.deepEqual(run('oldClaude'), {
+      code: 1,
+      signal: null,
+      stdout: '',
+      stderr: "error: unknown option '--debug-to-stderr'\n",
+    });
+  });
+
+  it('answers an old Claude Code without the debug log with the report and no log', () => {
+    const r = scenarioRun('oldClaude', settings(), CALL, 'UTC', '/nowhere', false);
+    assert.equal(r.code, 0);
+    assert.equal(r.stderr, '');
+    assert.deepEqual(readUsage(r.stdout, r.stderr, END), {
+      data: {
+        five_hour: { utilization: 0, resets_at: null },
+        seven_day: { utilization: 6, resets_at: '2026-12-10T15:18:00.000Z' },
+      },
+      fetchedAt: END,
+      kind: 'unconfirmed',
+      ageSeconds: null,
+      resetPassed: null,
+    });
+  });
+
+  it('answers every other scenario without anything on standard error without the debug log', () => {
+    const others: SimulatedScenario[] = [
+      'success',
+      'snapshot',
+      'snapshotNoAge',
+      'endpointFailed',
+      'noUsage',
+      'silentLog',
+      'signedOut',
+      'timedOut',
+    ];
+    for (const scenario of others) {
+      const withLog = run(scenario);
+      assert.notEqual(withLog.stderr, '', scenario);
+      assert.deepEqual(scenarioRun(scenario, settings(), CALL, 'UTC', '/nowhere', false), {
+        ...withLog,
+        stderr: '',
+      });
+    }
+  });
+
+  it('reads a simulated success without the debug log as unconfirmed usage', () => {
+    const r = scenarioRun('success', settings(), CALL, 'UTC', '/nowhere', false);
+    assert.equal(readUsage(r.stdout, r.stderr, END).kind, 'unconfirmed');
   });
 
   it('answers an error result when signed out', () => {
@@ -104,10 +153,14 @@ describe('scenarioRun', () => {
     assert.equal(r.code, null);
   });
 
-  it('fails as out of date once a reset set in the past has passed', () => {
+  it('answers a session reset set in the past as passed', () => {
+    assert.equal(read('success', { sessionReset: CALL - 10 * MIN }).resetPassed, 'five_hour');
+  });
+
+  it('fails as out of date once both resets set in the past have passed', () => {
     assert.throws(
-      () => read('success', { sessionReset: CALL - 10 * MIN }),
-      /the 5-hour session's reset time has passed/,
+      () => read('success', { sessionReset: CALL - 10 * MIN, weeklyReset: CALL - 10 * MIN }),
+      /both reset times have passed/,
     );
   });
 });
@@ -117,8 +170,10 @@ describe('simulatedReport', () => {
     parseUsageText(simulatedReport(settings(over), CALL, zone), CALL);
 
   it('prints the usage and resets that were set, cut to the minute', () => {
+    const session = Date.parse('2026-12-06T18:18:59Z');
     const weekly = Date.parse('2026-12-08T18:00:00Z');
-    assert.deepEqual(parsed({ sessionUsed: 73, weeklyUsed: 100, weeklyReset: weekly }), {
+    const over = { sessionUsed: 73, sessionReset: session, weeklyUsed: 100, weeklyReset: weekly };
+    assert.deepEqual(parsed(over), {
       five_hour: { utilization: 73, resets_at: '2026-12-06T18:18:00.000Z' },
       seven_day: { utilization: 100, resets_at: '2026-12-08T18:00:00.000Z' },
     });
@@ -126,7 +181,11 @@ describe('simulatedReport', () => {
 
   it('prints its times as Claude Code does, in the zone given', () => {
     const report = simulatedReport(
-      settings({ weeklyReset: Date.parse('2026-12-10T22:00:00Z') }),
+      settings({
+        sessionUsed: 4,
+        sessionReset: Date.parse('2026-12-06T18:18:00Z'),
+        weeklyReset: Date.parse('2026-12-10T22:00:00Z'),
+      }),
       CALL,
       'Europe/Paris',
     );
@@ -142,6 +201,10 @@ describe('simulatedReport', () => {
       utilization: 12,
       resets_at: null,
     });
+  });
+
+  it('prints a session that has not started by default', () => {
+    assert.match(simulatedReport(DEFAULT_SETTINGS, CALL, 'UTC'), /^Current session: 0% used$/m);
   });
 });
 
@@ -189,6 +252,17 @@ describe('customRun', () => {
     assert.deepEqual(customRun(dir), { code: 1, signal: null, stdout: '', stderr: '' });
   });
 
+  it('has nothing on standard error when the call does not ask for the debug log', () => {
+    put(CUSTOM_STDOUT, 'out');
+    put(CUSTOM_STDERR, 'err');
+    assert.deepEqual(scenarioRun('custom', DEFAULT_SETTINGS, CALL, 'UTC', dir, false), {
+      code: 0,
+      signal: null,
+      stdout: 'out',
+      stderr: '',
+    });
+  });
+
   it('is the custom scenario, read from the folder given', () => {
     put(CUSTOM_STDOUT, 'out');
     put(CUSTOM_STDERR, 'err');
@@ -210,7 +284,7 @@ describe('changeSettings', () => {
   });
 
   it('starts a session that has not started when its usage is set, its reset 5 hours later', () => {
-    for (const used of [40, 0, null])
+    for (const used of [40, 0])
       assert.deepEqual(
         change({ sessionUsed: 0, sessionReset: 'none' }, { sessionUsed: used }),
         settings({ sessionUsed: used, sessionReset: AT_15 }),
@@ -225,7 +299,7 @@ describe('changeSettings', () => {
       settings({ sessionUsed: 40, sessionReset: reset }),
     );
     assert.deepEqual(
-      change({ sessionUsed: 12 }, { sessionReset: reset }),
+      change({ sessionUsed: 12, sessionReset: AT_15 }, { sessionReset: reset }),
       settings({ sessionUsed: 12, sessionReset: reset }),
     );
     assert.deepEqual(

@@ -1,6 +1,6 @@
 // Content of the Claude Usage view. Pure: no `vscode`, no DOM, so it runs in the webview
 // (bundled by src/webview.ts) and in plain Node tests.
-import type { WindowState } from './usage';
+import type { WindowFetch, WindowState } from './usage';
 
 /** How the view lays out the windows: two lines each, or one line each. */
 export type ViewDesign = 'detailed' | 'compact';
@@ -12,19 +12,19 @@ export const viewDesign = (value: unknown): ViewDesign =>
 /** Message posted to the webview on every render. */
 export interface ViewMessage {
   design: ViewDesign;
+  /**
+   * Each window carries when its usage was read, which the view shows as a local time: it runs
+   * in the VS Code UI, which knows the user's time zone, unlike the extension host (UTC in most
+   * containers).
+   */
   states: (WindowState | null)[];
   error: string | null;
-  /** Where the data comes from, e.g. "fetched 2 min ago". */
+  /** Where the data comes from when no window shown was read, e.g. "fetched never" or the preview. */
   source: string;
-  /**
-   * When the real usage was fetched (epoch ms), null in a simulation or before any fetch. The
-   * view shows it as a local time: it runs in the VS Code UI, which knows the user's time zone,
-   * unlike the extension host (UTC in most containers).
-   */
-  fetchedAt: number | null;
-  /** Whether `fetchedAt` is only the latest time the usage may have been read. */
-  fetchedUnconfirmed: boolean;
 }
+
+/** What a window's tooltips say in place of its reset time when that time had passed. */
+export const RESET_PASSED_TEXT = "Reset time passed in Claude Code's answer: usage not updated.";
 
 /** Text that shows as is in HTML, in content and in attribute values. */
 export const esc = (s: string): string =>
@@ -37,23 +37,41 @@ export function fmtReset(s: number | null): string {
   return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
 }
 
+/** Formats a time (epoch ms) in the user's time zone, which only the webview knows. */
+type LocalTime = (ms: number) => string;
+
+/** When a window's usage was read: "14:32:05", "≤ 14:32:05" when unconfirmed, "never". */
+const fetchTime = (fetch: WindowFetch | null, localTime: LocalTime): string =>
+  fetch ? `${fetch.unconfirmed ? '≤ ' : ''}${localTime(fetch.at)}` : 'never';
+
 /**
- * The view's HTML for a message. `localTime` formats the fetch time (epoch ms) in the user's
- * time zone, which only the webview knows.
+ * When the windows shown were read: one time when they all read the same, else each window's,
+ * e.g. "fetched 10:00:00 (5h session) / ≤ 11:30:05 (weekly)". The message's source when none
+ * was read.
  */
-export function viewHtml(msg: ViewMessage, localTime: (ms: number) => string): string {
+function footSource({ states, source }: ViewMessage, localTime: LocalTime): string {
+  const shown = states.filter((st) => st != null);
+  if (!shown.some((st) => st.fetch)) return source;
+  const times = shown.map((st) => fetchTime(st.fetch, localTime));
+  if (times.every((t) => t === times[0])) return `fetched ${times[0]}`;
+  const name = (st: WindowState) => (st.label === '5h' ? '5h session' : 'weekly');
+  return `fetched ${shown.map((st, i) => `${times[i]} (${name(st)})`).join(' / ')}`;
+}
+
+/** The view's HTML for a message. */
+export function viewHtml(msg: ViewMessage, localTime: LocalTime): string {
   // Before any data, both designs show the same placeholder.
   if (!msg.error && !msg.states.some(Boolean)) return 'Loading…';
-  const source = msg.fetchedAt
-    ? `fetched ${msg.fetchedUnconfirmed ? '≤ ' : ''}${localTime(msg.fetchedAt)}`
-    : msg.source;
-  return msg.design === 'compact' ? compactHtml(msg, source) : detailedHtml(msg, source);
+  return msg.design === 'compact' ? compactHtml(msg, localTime) : detailedHtml(msg, localTime);
 }
 
 const LEGEND = 'Bar = usage · line = elapsed time';
 
 /** The window's full name, as the detailed design titles it. */
 const windowName = (st: WindowState): string => (st.label === '5h' ? '5-hour session' : 'Weekly');
+
+/** A window's usage, as both designs show it: "62%", or "—" when none was kept. */
+const usedText = ({ used }: WindowState): string => (used == null ? '—' : `${Math.round(used)}%`);
 
 /** A position on a bar, in % of its length, to a thousandth of a percent. */
 const pct = (n: number): string => `${+n.toFixed(3)}%`;
@@ -67,6 +85,7 @@ const pct = (n: number): string => `${+n.toFixed(3)}%`;
  */
 function days({ days, used }: WindowState, labels: boolean): string {
   if (!days) return '';
+  const fill = used ?? 0;
   const bounds = days.slice(1).map((d) => `<i style="left:${pct(d.start)}"></i>`);
   const h = `<div class="days">${bounds.join('')}</div>`;
   if (!labels) return h;
@@ -75,16 +94,16 @@ function days({ days, used }: WindowState, labels: boolean): string {
     .join('');
   const layer = (part: string, clip: string) =>
     `<div class="labels ${part}" style="clip-path:inset(${clip})">${spans}</div>`;
-  return h + layer('off-fill', `0 0 0 ${pct(used)}`) + layer('on-fill', `0 ${pct(100 - used)} 0 0`);
+  return h + layer('off-fill', `0 0 0 ${pct(fill)}`) + layer('on-fill', `0 ${pct(100 - fill)} 0 0`);
 }
 
 /**
- * A track with the usage fill, the window's days when it has them and, when the elapsed time is
- * known, its line.
+ * A track with the usage fill (empty without usage), the window's days when it has them and,
+ * when the elapsed time is known, its line.
  */
 function bar(st: WindowState, labels: boolean): string {
   return (
-    `<div class="track"><div class="fill ${st.level}" style="width:${st.used}%"></div>` +
+    `<div class="track"><div class="fill ${st.level}" style="width:${st.used ?? 0}%"></div>` +
     days(st, labels) +
     (st.time == null ? '' : `<div class="mark" style="left:${st.time}%"></div>`) +
     '</div>'
@@ -96,28 +115,32 @@ function bar(st: WindowState, labels: boolean): string {
  * text sits between the name and the numbers, which the page's styles never shrink: it is the
  * one cut when the line lacks room.
  */
-function detailedHtml({ states, error }: ViewMessage, source: string): string {
+function detailedHtml(msg: ViewMessage, localTime: LocalTime): string {
+  const { states, error } = msg;
   let h = error
     ? `<div class="err">⚠ ${esc(error)} <a href="#" id="details">Show details</a></div>`
     : '';
   for (const st of states) {
     if (!st) continue;
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
+    const when = st.resetPassed
+      ? '⚠ reset passed · not updated'
+      : `resets in ${fmtReset(st.remain)}`;
     h +=
       `<div class="row"><div class="head"><span class="title">${windowName(st)}</span>` +
-      `<span class="when">resets in ${fmtReset(st.remain)}</span>` +
-      `<span class="nums">${Math.round(st.used)}% used · ${t} time</span></div>` +
+      `<span class="when">${when}</span>` +
+      `<span class="nums">${usedText(st)} used · ${t} time</span></div>` +
       bar(st, true) +
       '</div>';
   }
-  return h + `<div class="foot">${LEGEND} · ${esc(source)}</div>`;
+  return h + `<div class="foot">${LEGEND} · ${esc(footSource(msg, localTime))}</div>`;
 }
 
 /**
  * One line per window (label, bar, usage, reset) in a grid that aligns them in columns; the
  * details go in each line's tooltip. An error takes a column on the left, so it adds no height.
  */
-function compactHtml({ states, error }: ViewMessage, source: string): string {
+function compactHtml({ states, error, source }: ViewMessage, localTime: LocalTime): string {
   const shown = states.filter((st) => st != null);
   let h = '';
   if (error) {
@@ -131,16 +154,18 @@ function compactHtml({ states, error }: ViewMessage, source: string): string {
   }
   for (const st of shown) {
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
+    const fetched = st.fetch ? `fetched ${fetchTime(st.fetch, localTime)}` : source;
+    const reset = st.resetPassed ? RESET_PASSED_TEXT : `Resets in ${fmtReset(st.remain)}`;
     const title = esc(
-      `${windowName(st)}\nUsage: ${Math.round(st.used)}%\nElapsed time: ${t}\n` +
-        `Resets in ${fmtReset(st.remain)}\n${LEGEND} · ${source}`,
+      `${windowName(st)}\nUsage: ${usedText(st)}\nElapsed time: ${t}\n` +
+        `${reset}\n${LEGEND} · ${fetched}`,
     );
     h +=
       `<div class="line" title="${title}">` +
       `<span class="label">${st.label === '5h' ? '5h' : 'Week'}</span>` +
       `<div class="bar">${bar(st, false)}</div>` +
-      `<span class="pct">${Math.round(st.used)}%</span>` +
-      `<span class="reset">${fmtReset(st.remain)}</span></div>`;
+      `<span class="pct">${usedText(st)}</span>` +
+      `<span class="reset">${st.resetPassed ? '⚠ stale' : fmtReset(st.remain)}</span></div>`;
   }
   return `<div class="compact">${h}</div>`;
 }
