@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-07
+
 ### Added
 
 - **Show request log** command: the last 10 requests and what Claude Code answered.
@@ -100,7 +102,8 @@ First beta.
 - Options to hide the bar, the usage % or the elapsed time % in the status bar.
 - Choice of bar styles for the status bar.
 
-[unreleased]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.4.1...HEAD
+[unreleased]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.1.0-beta.3...v0.3.2
