@@ -28,7 +28,7 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - name: Package VSIX
-        run: npx vsce package --no-dependencies --out "claude-usage-hpee5o-${GITHUB_SHA::7}.vsix"
+        run: npm run package -- --out "claude-usage-hpee5o-${GITHUB_SHA::7}.vsix"
       - uses: actions/upload-artifact@v7
         with:
           name: vsix
