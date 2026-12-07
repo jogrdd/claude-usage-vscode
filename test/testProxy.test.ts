@@ -46,7 +46,7 @@ describe('scenarioRun', () => {
     assert.equal(r.code, 0);
     assert.deepEqual(read('success'), {
       data: {
-        five_hour: { utilization: 4, resets_at: '2026-12-06T18:18:00.000Z' },
+        five_hour: { utilization: 0, resets_at: null },
         seven_day: { utilization: 6, resets_at: '2026-12-10T15:18:00.000Z' },
       },
       fetchedAt: END,
@@ -120,8 +120,10 @@ describe('simulatedReport', () => {
     parseUsageText(simulatedReport(settings(over), CALL, zone), CALL);
 
   it('prints the usage and resets that were set, cut to the minute', () => {
+    const session = Date.parse('2026-12-06T18:18:59Z');
     const weekly = Date.parse('2026-12-08T18:00:00Z');
-    assert.deepEqual(parsed({ sessionUsed: 73, weeklyUsed: 100, weeklyReset: weekly }), {
+    const over = { sessionUsed: 73, sessionReset: session, weeklyUsed: 100, weeklyReset: weekly };
+    assert.deepEqual(parsed(over), {
       five_hour: { utilization: 73, resets_at: '2026-12-06T18:18:00.000Z' },
       seven_day: { utilization: 100, resets_at: '2026-12-08T18:00:00.000Z' },
     });
@@ -129,7 +131,11 @@ describe('simulatedReport', () => {
 
   it('prints its times as Claude Code does, in the zone given', () => {
     const report = simulatedReport(
-      settings({ weeklyReset: Date.parse('2026-12-10T22:00:00Z') }),
+      settings({
+        sessionUsed: 4,
+        sessionReset: Date.parse('2026-12-06T18:18:00Z'),
+        weeklyReset: Date.parse('2026-12-10T22:00:00Z'),
+      }),
       CALL,
       'Europe/Paris',
     );
@@ -145,6 +151,10 @@ describe('simulatedReport', () => {
       utilization: 12,
       resets_at: null,
     });
+  });
+
+  it('prints a session that has not started by default', () => {
+    assert.match(simulatedReport(DEFAULT_SETTINGS, CALL, 'UTC'), /^Current session: 0% used$/m);
   });
 });
 
@@ -213,7 +223,7 @@ describe('changeSettings', () => {
   });
 
   it('starts a session that has not started when its usage is set, its reset 5 hours later', () => {
-    for (const used of [40, 0, null])
+    for (const used of [40, 0])
       assert.deepEqual(
         change({ sessionUsed: 0, sessionReset: 'none' }, { sessionUsed: used }),
         settings({ sessionUsed: used, sessionReset: AT_15 }),
@@ -228,7 +238,7 @@ describe('changeSettings', () => {
       settings({ sessionUsed: 40, sessionReset: reset }),
     );
     assert.deepEqual(
-      change({ sessionUsed: 12 }, { sessionReset: reset }),
+      change({ sessionUsed: 12, sessionReset: AT_15 }, { sessionReset: reset }),
       settings({ sessionUsed: 12, sessionReset: reset }),
     );
     assert.deepEqual(

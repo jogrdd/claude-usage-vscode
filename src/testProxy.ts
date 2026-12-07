@@ -57,11 +57,14 @@ export function scenarioLabel(id: ScenarioId): string {
 /** What the proxy answers with, shared by the windows of the development host. */
 export interface ProxySettings {
   scenario: ScenarioId;
-  /** Usage % of each window; null for the default. */
-  sessionUsed: number | null;
+  /** Usage % of each window; null for the weekly default. */
+  sessionUsed: number;
   weeklyUsed: number | null;
-  /** Reset time of each window (epoch ms); null for the default, `none` for no session reset. */
-  sessionReset: number | 'none' | null;
+  /**
+   * Reset time of each window (epoch ms); `none` for a session that has not started, null for the
+   * weekly default.
+   */
+  sessionReset: number | 'none';
   weeklyReset: number | null;
   /** Seconds between usage requests, except in passthrough; null for the default. */
   pollSeconds: number | null;
@@ -71,9 +74,9 @@ export interface ProxySettings {
 
 export const DEFAULT_SETTINGS: ProxySettings = {
   scenario: 'success',
-  sessionUsed: null,
+  sessionUsed: 0,
   weeklyUsed: null,
-  sessionReset: null,
+  sessionReset: 'none',
   weeklyReset: null,
   pollSeconds: null,
   resetAt: null,
@@ -106,9 +109,9 @@ export function readSettings(dir: string): ProxySettings {
   const scenario = SCENARIOS.find((s) => s.id === f.scenario)?.id;
   return {
     scenario: scenario ?? DEFAULT_SETTINGS.scenario,
-    sessionUsed: percent(f.sessionUsed),
+    sessionUsed: percent(f.sessionUsed) ?? DEFAULT_SETTINGS.sessionUsed,
     weeklyUsed: percent(f.weeklyUsed),
-    sessionReset: f.sessionReset === 'none' ? 'none' : time(f.sessionReset),
+    sessionReset: time(f.sessionReset) ?? DEFAULT_SETTINGS.sessionReset,
     weeklyReset: time(f.weeklyReset),
     pollSeconds:
       typeof f.pollSeconds === 'number' &&
@@ -162,9 +165,7 @@ export function answerDelay(random: number): number {
   return 500 + random * 1000;
 }
 
-const DEFAULT_SESSION_USED = 4;
 const DEFAULT_WEEKLY_USED = 6;
-const DEFAULT_SESSION_RESET_MS = 3 * 3600_000;
 const DEFAULT_WEEKLY_RESET_MS = 4 * 86400_000;
 
 /** A time as /usage prints it, cut to the minute: `Dec 4, 7:10pm (UTC)`, `Dec 10, 11pm (UTC)`. */
@@ -187,13 +188,12 @@ export function printedTime(epoch: number, zone: string): string {
  * reset, one that has not started, prints none.
  */
 export function simulatedReport(s: ProxySettings, callAt: number, zone: string): string {
-  const sessionReset = s.sessionReset ?? callAt + DEFAULT_SESSION_RESET_MS;
   const weeklyReset = s.weeklyReset ?? callAt + DEFAULT_WEEKLY_RESET_MS;
   const resets = (t: number | 'none') => (t === 'none' ? '' : ` · resets ${printedTime(t, zone)}`);
   return [
     'You are currently using your subscription to power your Claude Code usage',
     '',
-    `Current session: ${s.sessionUsed ?? DEFAULT_SESSION_USED}% used${resets(sessionReset)}`,
+    `Current session: ${s.sessionUsed}% used${resets(s.sessionReset)}`,
     `Current week (all models): ${s.weeklyUsed ?? DEFAULT_WEEKLY_USED}% used${resets(weeklyReset)}`,
   ].join('\n');
 }

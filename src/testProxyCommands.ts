@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import {
   CUSTOM_STDERR,
   CUSTOM_STDOUT,
+  DEFAULT_SETTINGS,
   SCENARIOS,
   changeSettings,
   parsePercent,
@@ -99,11 +100,11 @@ async function setUsage(
       : '';
   const value = await ask(
     `${name} usage`,
-    `Usage % of the ${name}, 0 to 100. Empty for the default.${starts}`,
+    `Usage % of the ${name}, 0 to 100. Empty for the default${key === 'sessionUsed' ? ': 0 %' : ''}.${starts}`,
     current == null ? '' : String(current),
     parsePercent,
   );
-  if (value !== undefined) update(host, { [key]: value });
+  if (value !== undefined) update(host, { [key]: value ?? DEFAULT_SETTINGS[key] });
 }
 
 async function setReset(host: TestProxyHost, session: boolean): Promise<void> {
@@ -112,13 +113,14 @@ async function setReset(host: TestProxyHost, session: boolean): Promise<void> {
   const value = await ask(
     `${session ? '5-hour session' : 'weekly limit'} reset`,
     `A date and time YYYY-MM-DD HH:MM (${zone}), or an offset from now such as +2h10 or -10m` +
-      (session ? ', or none for a session that has not started (its usage becomes 0 %)' : '') +
-      `. Empty for the default: ${session ? '3 hours' : '4 days'} after each call.`,
+      (session
+        ? ', or none (the default, also when empty) for a session that has not started: its usage becomes 0 %.'
+        : '. Empty for the default: 4 days after each call.'),
     resetInputText(current, zone),
     (t) => parseResetInput(t, Date.now(), zone, session),
   );
   if (value === undefined) return;
-  if (session) update(host, { sessionReset: value });
+  if (session) update(host, { sessionReset: value ?? DEFAULT_SETTINGS.sessionReset });
   else if (value !== 'none') update(host, { weeklyReset: value });
 }
 
