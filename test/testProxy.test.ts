@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseUsageText, readUsage, stderrMessage } from '../src/cliUsage.ts';
+import { parseUsageText, readUsage } from '../src/cliUsage.ts';
 import {
   CUSTOM_STDERR,
   CUSTOM_STDOUT,
@@ -32,8 +32,9 @@ const settings = (over: Partial<ProxySettings> = {}): ProxySettings => ({
   ...DEFAULT_SETTINGS,
   ...over,
 });
+/** The answer to a call that asks for the debug log, as the extension first does. */
 const run = (scenario: SimulatedScenario, over: Partial<ProxySettings> = {}, dir = '/nowhere') =>
-  scenarioRun(scenario, settings(over), CALL, 'UTC', dir);
+  scenarioRun(scenario, settings(over), CALL, 'UTC', dir, true);
 const read = (scenario: SimulatedScenario, over: Partial<ProxySettings> = {}) => {
   const r = run(scenario, over);
   return readUsage(r.stdout, r.stderr, END);
@@ -88,11 +89,55 @@ describe('scenarioRun', () => {
     assert.equal(r.kind, 'unconfirmed');
   });
 
-  it('exits with code 1 and the unknown option as an old Claude Code does', () => {
-    const r = run('oldClaude');
-    assert.equal(r.code, 1);
-    assert.equal(r.stdout, '');
-    assert.equal(stderrMessage(r.stderr), "error: unknown option '--debug-to-stderr'");
+  it('refuses the debug log as an old Claude Code does: code 1 and only the error line', () => {
+    assert.deepEqual(run('oldClaude'), {
+      code: 1,
+      signal: null,
+      stdout: '',
+      stderr: "error: unknown option '--debug-to-stderr'\n",
+    });
+  });
+
+  it('answers an old Claude Code without the debug log with the report and no log', () => {
+    const r = scenarioRun('oldClaude', settings(), CALL, 'UTC', '/nowhere', false);
+    assert.equal(r.code, 0);
+    assert.equal(r.stderr, '');
+    assert.deepEqual(readUsage(r.stdout, r.stderr, END), {
+      data: {
+        five_hour: { utilization: 0, resets_at: null },
+        seven_day: { utilization: 6, resets_at: '2026-12-10T15:18:00.000Z' },
+      },
+      fetchedAt: END,
+      kind: 'unconfirmed',
+      ageSeconds: null,
+      resetPassed: null,
+    });
+  });
+
+  it('answers every other scenario without anything on standard error without the debug log', () => {
+    const others: SimulatedScenario[] = [
+      'success',
+      'snapshot',
+      'snapshotNoAge',
+      'endpointFailed',
+      'noUsage',
+      'silentLog',
+      'signedOut',
+      'timedOut',
+    ];
+    for (const scenario of others) {
+      const withLog = run(scenario);
+      assert.notEqual(withLog.stderr, '', scenario);
+      assert.deepEqual(scenarioRun(scenario, settings(), CALL, 'UTC', '/nowhere', false), {
+        ...withLog,
+        stderr: '',
+      });
+    }
+  });
+
+  it('reads a simulated success without the debug log as unconfirmed usage', () => {
+    const r = scenarioRun('success', settings(), CALL, 'UTC', '/nowhere', false);
+    assert.equal(readUsage(r.stdout, r.stderr, END).kind, 'unconfirmed');
   });
 
   it('answers an error result when signed out', () => {
@@ -205,6 +250,17 @@ describe('customRun', () => {
 
   it('exits with code 1 and no output without either file', () => {
     assert.deepEqual(customRun(dir), { code: 1, signal: null, stdout: '', stderr: '' });
+  });
+
+  it('has nothing on standard error when the call does not ask for the debug log', () => {
+    put(CUSTOM_STDOUT, 'out');
+    put(CUSTOM_STDERR, 'err');
+    assert.deepEqual(scenarioRun('custom', DEFAULT_SETTINGS, CALL, 'UTC', dir, false), {
+      code: 0,
+      signal: null,
+      stdout: 'out',
+      stderr: '',
+    });
   });
 
   it('is the custom scenario, read from the folder given', () => {

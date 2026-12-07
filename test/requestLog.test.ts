@@ -52,6 +52,21 @@ const sessionPassed: RunEntry = {
   outcome: { kind: 'fresh', ageSeconds: null, data: passedUsage, resetPassed: 'five_hour' },
 };
 
+/** A request whose first run refused the debug log, and whose second read the usage without it. */
+const UNKNOWN_OPTION = "error: unknown option '--debug-to-stderr'\n";
+const retried: RunEntry = {
+  type: 'run',
+  startedAt: T,
+  endedAt: T + 1500,
+  command: 'claude -p /usage',
+  outcome: { kind: 'unconfirmed', ageSeconds: null, data: usage },
+  run: { code: 0, signal: null, stdout, stderr: '' },
+  refused: {
+    command: 'claude -p /usage --debug-to-stderr',
+    run: { code: 1, signal: null, stdout: '', stderr: UNKNOWN_OPTION },
+  },
+};
+
 const notFound: RunEntry = {
   type: 'run',
   startedAt: T,
@@ -188,6 +203,42 @@ Error:   Claude Code not found on the PATH.
     );
   });
 
+  it('holds both runs of a request whose first run refused the debug log, in order', () => {
+    assert.equal(
+      entryText(retried),
+      `Claude Usage asked Claude Code for the usage.
+
+Started: 2026-12-06T15:18:07.400Z
+Ended:   2026-12-06T15:18:08.900Z
+
+Run 1, refused --debug-to-stderr
+Command: claude -p /usage --debug-to-stderr
+Exit:    code 1
+
+--- Standard output ---
+(empty)
+
+--- Standard error ---
+${UNKNOWN_OPTION}
+Run 2, without --debug-to-stderr
+Command: claude -p /usage
+Outcome: unconfirmed
+5h:      4% used, resets 2026-12-06T18:18:00.000Z
+7d:      6% used
+Exit:    code 0
+
+--- Report ---
+${report}
+
+--- Standard output ---
+${stdout}
+
+--- Standard error ---
+(empty)
+`,
+    );
+  });
+
   it('holds the time and reason of an ignored request', () => {
     assert.equal(
       entryText({ type: 'ignored', at: T, reason: 'recent', requestAt: T - 5000 }),
@@ -239,6 +290,27 @@ describe('runEntry', () => {
     assert.deepEqual(entry, sessionPassed);
   });
 
+  it('keeps the run that refused the debug log', () => {
+    const entry = runEntry({
+      startedAt: T,
+      endedAt: T + 1500,
+      command: 'claude -p /usage',
+      run: { code: 0, signal: null, stdout, stderr: '', endedAt: T + 1500 },
+      outcome: {
+        data: usage,
+        fetchedAt: T + 1500,
+        kind: 'unconfirmed',
+        ageSeconds: null,
+        resetPassed: null,
+      },
+      refused: {
+        command: 'claude -p /usage --debug-to-stderr',
+        run: { code: 1, signal: null, stdout: '', stderr: UNKNOWN_OPTION },
+      },
+    });
+    assert.deepEqual(entry, retried);
+  });
+
   it('keeps the error, and no run when the command could not be started', () => {
     const attempt = {
       startedAt: T,
@@ -269,13 +341,16 @@ describe('RequestLog', () => {
 
   it('reads back each kind of entry, from another instance on the same folder', () => {
     const recent: LogEntry = { type: 'ignored', at: T + 3000, reason: 'recent', requestAt: T };
+    const retriedLater = { ...retried, startedAt: T + 500, endedAt: T + 2000 };
     const log = new RequestLog(dir);
     log.add(success);
+    log.add(retriedLater);
     log.add({ ...notFound, startedAt: T + 1000, endedAt: T + 1005 });
     log.add(recent);
     assert.deepEqual(new RequestLog(dir).list(), [
       recent,
       { ...notFound, startedAt: T + 1000, endedAt: T + 1005 },
+      retriedLater,
       success,
     ]);
   });

@@ -4,12 +4,11 @@ import type { UsageData, WindowKey } from './usage';
 
 /**
  * Arguments that make Claude Code print its /usage report and exit. /usage is a local command:
- * it sends nothing to the model and costs no usage.
+ * it sends nothing to the model and costs no usage. A request adds DEBUG_LOG_ARG after them,
+ * until Claude Code refuses it.
  * - `--no-session-persistence`: no session is added to the user's history at each poll.
  * - `--strict-mcp-config`: the user's MCP servers are not started.
  * - `disableAllHooks`: the user's SessionStart and SessionEnd hooks do not run at each poll.
- * - `--debug-to-stderr`: the debug log tells whether the report holds usage read just now or the
- *   last usage Claude Code saved, which it prints the same way when it cannot reach the endpoint.
  */
 export const USAGE_ARGS: readonly string[] = [
   '-p',
@@ -20,10 +19,22 @@ export const USAGE_ARGS: readonly string[] = [
   '--strict-mcp-config',
   '--settings',
   '{"disableAllHooks":true}',
-  '--debug-to-stderr',
 ];
 
-/** What `claude` run with USAGE_ARGS printed, and how it ended. */
+/**
+ * The debug log tells whether the report holds usage read just now or the last usage Claude Code
+ * saved, which it prints the same way when it cannot reach the endpoint. A Claude Code that does
+ * not know this option refuses to run: the request is made again without it, and the usage it
+ * reads is unconfirmed.
+ */
+export const DEBUG_LOG_ARG = '--debug-to-stderr';
+
+/** The arguments of a request for the usage, with or without the debug log. */
+export function usageArgs(debugLog: boolean): string[] {
+  return debugLog ? [...USAGE_ARGS, DEBUG_LOG_ARG] : [...USAGE_ARGS];
+}
+
+/** What `claude` run for the usage printed, and how it ended. */
 export interface ClaudeRun {
   code: number | null;
   signal: NodeJS.Signals | null;
@@ -33,10 +44,21 @@ export interface ClaudeRun {
   endedAt: number;
 }
 
-/** The command line that runs `bin` with USAGE_ARGS, arguments quoted as a shell needs them. */
-export function commandLine(bin: string): string {
+/** The command line that runs `bin` with `args`, arguments quoted as a shell needs them. */
+export function commandLine(bin: string, args: readonly string[]): string {
   const quote = (a: string) => (/[\s"'{}]/.test(a) ? `'${a}'` : a);
-  return [bin, ...USAGE_ARGS].map(quote).join(' ');
+  return [bin, ...args].map(quote).join(' ');
+}
+
+/**
+ * Whether Claude Code refused to run because it does not know DEBUG_LOG_ARG: it stops while
+ * reading its arguments, so it fails without any output and names the option on its standard
+ * error, on whichever line. A run killed by a signal is not a refusal.
+ */
+export function refusesDebugLog(run: Omit<ClaudeRun, 'endedAt'>): boolean {
+  return (
+    run.code !== null && run.code !== 0 && !run.stdout.trim() && run.stderr.includes(DEBUG_LOG_ARG)
+  );
 }
 
 /** The lines that show how a run ended and everything it printed. */
@@ -122,7 +144,7 @@ function firstLine(s: string): string {
   );
 }
 
-/** The result message in the standard output of `claude` run with USAGE_ARGS; null if none. */
+/** The result message in the standard output of `claude` run for the usage; null if none. */
 export function resultMessage(stdout: string): ResultMessage | null {
   const json = stdout
     .split('\n')
@@ -137,7 +159,7 @@ export function resultMessage(stdout: string): ResultMessage | null {
   }
 }
 
-/** The usage read by one run of `claude` with USAGE_ARGS. */
+/** The usage read by one run of `claude`. */
 export interface Reading {
   data: UsageData;
   /** When the usage was read from the endpoint, at the latest (epoch ms). */
@@ -162,7 +184,16 @@ export interface Failure {
   resetPassed?: WindowKey[];
 }
 
-/** One request for the usage: when it ran, what it ran and what came of it. */
+/** A run that refused DEBUG_LOG_ARG, before the request ran again without it. */
+export interface RefusedRun {
+  command: string;
+  run: Omit<ClaudeRun, 'endedAt'>;
+}
+
+/**
+ * One request for the usage: when it ran, what it ran and what came of it. The command, run and
+ * outcome are those of its last run.
+ */
 export interface Attempt {
   startedAt: number;
   endedAt: number;
@@ -171,6 +202,57 @@ export interface Attempt {
   /** What the command printed; absent when it could not be started. */
   run?: ClaudeRun;
   outcome: Reading | Failure;
+  /** The first run, when it refused DEBUG_LOG_ARG. */
+  refused?: RefusedRun;
+}
+
+/** Runs `bin` with `args`; rejects only if it cannot be started. */
+export type UsageRunner = (bin: string, args: readonly string[]) => Promise<ClaudeRun>;
+
+/**
+ * Makes the requests for the usage. Once Claude Code has refused DEBUG_LOG_ARG, every later
+ * request runs without it: this lasts as long as the object, which the extension builds once per
+ * window, so a reload or a restart tries the option again.
+ */
+export class UsageRequester {
+  private debugLogRefused = false;
+  private readonly runner: UsageRunner;
+  private readonly now: () => number;
+
+  constructor(runner: UsageRunner, now: () => number = Date.now) {
+    this.runner = runner;
+    this.now = now;
+  }
+
+  /** Asks `bin` for the usage, with the debug log unless it was refused, and without it then. */
+  async attempt(bin: string): Promise<Attempt> {
+    const startedAt = this.now();
+    let refused: RefusedRun | undefined;
+    if (!this.debugLogRefused) {
+      const first = await this.runOnce(bin, true);
+      if (!first.run || !refusesDebugLog(first.run)) return { startedAt, ...first };
+      this.debugLogRefused = true;
+      const { code, signal, stdout, stderr } = first.run;
+      refused = { command: first.command, run: { code, signal, stdout, stderr } };
+    }
+    return { startedAt, ...(await this.runOnce(bin, false)), ...(refused && { refused }) };
+  }
+
+  /** One run and what came of it; never rejects. */
+  private async runOnce(
+    bin: string,
+    debugLog: boolean,
+  ): Promise<Omit<Attempt, 'startedAt' | 'refused'>> {
+    const args = usageArgs(debugLog);
+    const command = commandLine(bin, args);
+    let run: ClaudeRun | undefined;
+    try {
+      run = await this.runner(bin, args);
+      return { endedAt: run.endedAt, command, run, outcome: usageFrom(run) };
+    } catch (e) {
+      return { endedAt: run?.endedAt ?? this.now(), command, run, outcome: failureFrom(e) };
+    }
+  }
 }
 
 /**
@@ -210,7 +292,7 @@ export function failureFrom(e: unknown): Failure {
 }
 
 /**
- * Reads the usage from what `claude` run with USAGE_ARGS printed and when it ended. Throws an
+ * Reads the usage from what `claude` run for the usage printed and when it ended. Throws an
  * Error whose message says why no usage could be read, or a ResetPassedError when every window
  * it holds is past its reset time. A single window past it is named in the reading.
  */
@@ -240,6 +322,19 @@ export function readUsage(stdout: string, stderr: string, endedAt: number): Read
     ageSeconds: log.ageSeconds,
     resetPassed: passed[0]?.[0] ?? null,
   };
+}
+
+/** The usage in what a run of `claude` printed. Throws an Error that says why there is none. */
+export function usageFrom(run: ClaudeRun): Reading {
+  // The timeout kills the process with SIGTERM.
+  if (run.signal === 'SIGTERM') throw new Error('Claude Code /usage timed out.');
+  // A failure still prints its JSON result when it can: then the parser reports it.
+  if (run.code !== 0 && !run.stdout.trim()) {
+    // The debug log fills the standard error: the reason is the first line outside it.
+    const why = stderrMessage(run.stderr) || 'no output';
+    throw new Error(`Claude Code exited with ${run.signal ?? `code ${run.code}`}: ${why}`);
+  }
+  return readUsage(run.stdout, run.stderr, run.endedAt);
 }
 
 /** A window's line, e.g. `Current session: 4% used · resets Dec 4, 7:10pm (UTC)`. */

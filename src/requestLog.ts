@@ -3,8 +3,8 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { runLines } from './cliUsage.ts';
-import type { Attempt, ClaudeRun, Reading } from './cliUsage.ts';
+import { DEBUG_LOG_ARG, runLines } from './cliUsage.ts';
+import type { Attempt, ClaudeRun, Reading, RefusedRun } from './cliUsage.ts';
 import { writeAtomic } from './atomicFile.ts';
 import { WINDOWS } from './usage.ts';
 import type { UsageData, WindowKey } from './usage.ts';
@@ -12,7 +12,10 @@ import type { UsageData, WindowKey } from './usage.ts';
 /** How many entries the log keeps, of any kind. */
 export const LOG_SIZE = 10;
 
-/** One run of Claude Code (or answer of the test proxy). */
+/**
+ * One request to Claude Code (or to the test proxy). The command, outcome and run are those of
+ * its last run.
+ */
 export interface RunEntry {
   type: 'run';
   startedAt: number;
@@ -29,6 +32,8 @@ export interface RunEntry {
     | { kind: 'failed'; error: string };
   /** How it ended and what it printed; absent when it could not be started. */
   run?: Omit<ClaudeRun, 'endedAt'>;
+  /** The first run, when it refused the debug log; absent otherwise, and in older entries. */
+  refused?: RefusedRun;
 }
 
 /** A request the user asked for that made none. */
@@ -44,7 +49,14 @@ export type IgnoredEntry = { type: 'ignored'; at: number } & (
 export type LogEntry = RunEntry | IgnoredEntry;
 
 /** The entry of an attempt, as sharedFetch() made it. */
-export function runEntry({ startedAt, endedAt, command, run, outcome }: Attempt): RunEntry {
+export function runEntry({
+  startedAt,
+  endedAt,
+  command,
+  run,
+  outcome,
+  refused,
+}: Attempt): RunEntry {
   return {
     type: 'run',
     startedAt,
@@ -62,6 +74,7 @@ export function runEntry({ startedAt, endedAt, command, run, outcome }: Attempt)
     ...(run && {
       run: { code: run.code, signal: run.signal, stdout: run.stdout, stderr: run.stderr },
     }),
+    ...(refused && { refused }),
   };
 }
 
@@ -207,9 +220,18 @@ export function entryText(e: LogEntry): string {
     '',
     `Started: ${iso(e.startedAt)}`,
     `Ended:   ${iso(e.endedAt)}`,
-    `Command: ${e.command}`,
-    `Outcome: ${outcomeName(outcome)}`,
   ];
+  // Two runs of the same request, each under its own heading.
+  if (e.refused)
+    lines.push(
+      '',
+      `Run 1, refused ${DEBUG_LOG_ARG}`,
+      `Command: ${e.refused.command}`,
+      ...runLines(e.refused.run),
+      '',
+      `Run 2, without ${DEBUG_LOG_ARG}`,
+    );
+  lines.push(`Command: ${e.command}`, `Outcome: ${outcomeName(outcome)}`);
   if (outcome.kind === 'failed') lines.push(`Error:   ${outcome.error}`);
   else {
     for (const w of WINDOWS) {

@@ -39,7 +39,7 @@ export const SCENARIOS = [
   {
     id: 'oldClaude',
     label: 'Old Claude Code',
-    detail: 'Exits with code 1: unknown option --debug-to-stderr',
+    detail: 'Refuses --debug-to-stderr; without it, a report with no debug log',
   },
   { id: 'signedOut', label: 'Signed out', detail: 'An error result: Invalid API key' },
   { id: 'timedOut', label: 'Timed out', detail: 'Killed by the timeout' },
@@ -238,7 +238,9 @@ export function customRun(dir: string): ProxyRun {
 
 /**
  * What `claude` would print for a call at `callAt` in `scenario`, with the values of `s` and
- * report times printed in `zone`; the custom scenario reads its files in `dir`.
+ * report times printed in `zone`; the custom scenario reads its files in `dir`. `withDebugLog`
+ * says whether the call asked for the debug log: without it, as Claude Code, the answer has
+ * nothing on standard error.
  */
 export function scenarioRun(
   scenario: SimulatedScenario,
@@ -246,6 +248,20 @@ export function scenarioRun(
   callAt: number,
   zone: string,
   dir: string,
+  withDebugLog: boolean,
+): ProxyRun {
+  const run = loggedRun(scenario, s, callAt, zone, dir, withDebugLog);
+  return withDebugLog ? run : { ...run, stderr: '' };
+}
+
+/** What `claude` would print for the call, as scenarioRun() says, debug log included. */
+function loggedRun(
+  scenario: SimulatedScenario,
+  s: ProxySettings,
+  callAt: number,
+  zone: string,
+  dir: string,
+  withDebugLog: boolean,
 ): ProxyRun {
   const report = (...lines: string[]): ProxyRun => ({
     code: 0,
@@ -270,12 +286,15 @@ export function scenarioRun(
     case 'silentLog':
       return report();
     case 'oldClaude':
-      return {
-        code: 1,
-        signal: null,
-        stdout: '',
-        stderr: debugLog(callAt, []) + "error: unknown option '--debug-to-stderr'\n",
-      };
+      // It stops while reading its arguments, before writing any debug line.
+      if (withDebugLog)
+        return {
+          code: 1,
+          signal: null,
+          stdout: '',
+          stderr: "error: unknown option '--debug-to-stderr'\n",
+        };
+      return report();
     case 'signedOut':
       return {
         code: 1,

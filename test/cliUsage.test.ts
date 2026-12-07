@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  USAGE_ARGS,
+  UsageRequester,
   commandLine,
   errorReport,
   failureFrom,
@@ -10,7 +10,9 @@ import {
   readUsage,
   resultMessage,
   stderrMessage,
+  usageArgs,
 } from '../src/cliUsage.ts';
+import type { ClaudeRun, UsageRunner } from '../src/cliUsage.ts';
 
 const NOW = Date.parse('2026-12-04T15:00:00Z');
 const iso = (s: string) => new Date(s).toISOString();
@@ -145,10 +147,6 @@ const SUCCESS = output(report('Dec 4, 7:10pm (UTC)', 'Dec 10, 11pm (UTC)'));
 const at = (s: string) => Date.parse(`2026-12-04T${s}Z`);
 
 describe('readUsage', () => {
-  it('asks Claude Code for its debug log', () => {
-    assert.ok(USAGE_ARGS.includes('--debug-to-stderr'));
-  });
-
   it('reads the result message, after any other line', () => {
     const stdout = `Warning: something\n${SUCCESS}\n`;
     assert.equal(readUsage(stdout, FRESH, at('15:18:07')).data.five_hour?.utilization, 4);
@@ -346,13 +344,235 @@ describe('resultMessage', () => {
   });
 });
 
+/** The arguments of a request with the debug log, and without it. */
+const WITH_LOG = [
+  '-p',
+  '/usage',
+  '--output-format',
+  'json',
+  '--no-session-persistence',
+  '--strict-mcp-config',
+  '--settings',
+  '{"disableAllHooks":true}',
+  '--debug-to-stderr',
+];
+const WITHOUT_LOG = WITH_LOG.filter((a) => a !== '--debug-to-stderr');
+const COMMAND_WITH_LOG =
+  `claude -p /usage --output-format json --no-session-persistence --strict-mcp-config ` +
+  `--settings '{"disableAllHooks":true}' --debug-to-stderr`;
+const COMMAND_WITHOUT_LOG = COMMAND_WITH_LOG.replace(' --debug-to-stderr', '');
+
+describe('usageArgs', () => {
+  it('asks Claude Code for its debug log last, or leaves it out', () => {
+    assert.deepEqual(usageArgs(true), WITH_LOG);
+    assert.deepEqual(usageArgs(false), WITHOUT_LOG);
+  });
+});
+
 describe('commandLine', () => {
   it('quotes the arguments that hold spaces, quotes or braces', () => {
     assert.equal(
-      commandLine('/opt/claude code/claude'),
+      commandLine('/opt/claude code/claude', WITH_LOG),
       `'/opt/claude code/claude' -p /usage --output-format json --no-session-persistence ` +
         `--strict-mcp-config --settings '{"disableAllHooks":true}' --debug-to-stderr`,
     );
+  });
+
+  it('holds only the arguments given', () => {
+    assert.equal(commandLine('claude', WITHOUT_LOG), COMMAND_WITHOUT_LOG);
+  });
+});
+
+describe('UsageRequester', () => {
+  const START = at('15:18:05');
+  const UNKNOWN_OPTION = "error: unknown option '--debug-to-stderr'\n";
+  const refusal = { code: 1, signal: null, stdout: '', stderr: UNKNOWN_OPTION };
+  const silentReport = { code: 0, signal: null, stdout: SUCCESS, stderr: '' };
+  const freshReport = { code: 0, signal: null, stdout: SUCCESS, stderr: FRESH };
+  const signedOut = {
+    code: 1,
+    signal: null,
+    stdout: output('Invalid API key · Please run /login', { is_error: true }),
+    stderr: '',
+  };
+  const usage = {
+    five_hour: { utilization: 4, resets_at: iso('2026-12-04T19:10:00Z') },
+    seven_day: { utilization: 6, resets_at: iso('2026-12-10T23:00:00Z') },
+  };
+
+  /**
+   * A runner that answers the given runs in turn, each ending a second after the previous one,
+   * or rejects with the given error; it records the arguments of each call.
+   */
+  function fake(...runs: (Omit<ClaudeRun, 'endedAt'> | Error)[]) {
+    const calls: { bin: string; args: string[] }[] = [];
+    let endedAt = START;
+    const runner: UsageRunner = (bin, args) => {
+      calls.push({ bin, args: [...args] });
+      const next = runs.shift();
+      assert.ok(next, 'no run left');
+      if (next instanceof Error) return Promise.reject(next);
+      endedAt += 1000;
+      return Promise.resolve({ ...next, endedAt });
+    };
+    return { calls, requester: new UsageRequester(runner, () => START) };
+  }
+
+  it('makes a single run, with the debug log, when Claude Code knows it', async () => {
+    const { calls, requester } = fake(freshReport);
+    assert.deepEqual(await requester.attempt('claude'), {
+      startedAt: START,
+      endedAt: START + 1000,
+      command: COMMAND_WITH_LOG,
+      run: { ...freshReport, endedAt: START + 1000 },
+      outcome: {
+        data: usage,
+        fetchedAt: START + 1000,
+        kind: 'fresh',
+        ageSeconds: null,
+        resetPassed: null,
+      },
+    });
+    assert.deepEqual(calls, [{ bin: 'claude', args: WITH_LOG }]);
+  });
+
+  it('runs again at once without the debug log when Claude Code refuses it', async () => {
+    const { calls, requester } = fake(refusal, silentReport);
+    assert.deepEqual(await requester.attempt('claude'), {
+      startedAt: START,
+      endedAt: START + 2000,
+      command: COMMAND_WITHOUT_LOG,
+      run: { ...silentReport, endedAt: START + 2000 },
+      outcome: {
+        data: usage,
+        fetchedAt: START + 2000,
+        kind: 'unconfirmed',
+        ageSeconds: null,
+        resetPassed: null,
+      },
+      refused: { command: COMMAND_WITH_LOG, run: refusal },
+    });
+    assert.deepEqual(calls, [
+      { bin: 'claude', args: WITH_LOG },
+      { bin: 'claude', args: WITHOUT_LOG },
+    ]);
+  });
+
+  it('makes every later request without the debug log, whatever the binary', async () => {
+    const { calls, requester } = fake(refusal, silentReport, silentReport);
+    await requester.attempt('claude');
+    const later = await requester.attempt('/opt/claude/claude');
+    assert.deepEqual(calls.slice(2), [{ bin: '/opt/claude/claude', args: WITHOUT_LOG }]);
+    assert.equal(later.refused, undefined);
+    assert.equal(
+      later.command,
+      `/opt/claude/claude ${COMMAND_WITHOUT_LOG.slice('claude '.length)}`,
+    );
+    assert.equal('error' in later.outcome, false);
+  });
+
+  it('tries the debug log again in a new requester, as after a reload', async () => {
+    const first = fake(refusal, silentReport);
+    await first.requester.attempt('claude');
+    const { calls, requester } = fake(freshReport);
+    await requester.attempt('claude');
+    assert.deepEqual(calls, [{ bin: 'claude', args: WITH_LOG }]);
+  });
+
+  it('does not run again when another option is refused, and shows that error', async () => {
+    const otherOption = {
+      code: 1,
+      signal: null,
+      stdout: '',
+      stderr: "error: unknown option '--strict-mcp-config'\n",
+    };
+    const { calls, requester } = fake(otherOption);
+    const attempt = await requester.attempt('claude');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(attempt.outcome, {
+      error: "Claude Code exited with code 1: error: unknown option '--strict-mcp-config'",
+    });
+    assert.equal(attempt.refused, undefined);
+  });
+
+  for (const [failure, run] of [
+    [
+      'another option is refused',
+      { ...refusal, stderr: "error: unknown option '--strict-mcp-config'\n" },
+    ],
+    [
+      'the output holds a result naming the option',
+      { ...signedOut, stderr: 'Warning: --debug-to-stderr writes the debug log here\n' },
+    ],
+    ['the run was killed', { code: null, signal: 'SIGTERM', stdout: '', stderr: '' }],
+    ['Claude Code cannot be started', new Error('Claude Code not found on the PATH.')],
+  ] as const) {
+    it(`keeps the debug log for the next request when ${failure}`, async () => {
+      const { calls, requester } = fake(run, freshReport);
+      await requester.attempt('claude');
+      const next = await requester.attempt('claude');
+      assert.deepEqual(
+        calls.map((c) => c.args),
+        [WITH_LOG, WITH_LOG],
+      );
+      assert.equal(next.command, COMMAND_WITH_LOG);
+    });
+  }
+
+  it('gives the failure of the second run when it fails too', async () => {
+    const { calls, requester } = fake(refusal, signedOut);
+    const attempt = await requester.attempt('claude');
+    assert.equal(calls.length, 2);
+    assert.deepEqual(attempt.outcome, {
+      error: 'Claude Code /usage failed: Invalid API key · Please run /login',
+    });
+    assert.equal(attempt.command, COMMAND_WITHOUT_LOG);
+    assert.deepEqual(attempt.run, { ...signedOut, endedAt: START + 2000 });
+    assert.deepEqual(attempt.refused, { command: COMMAND_WITH_LOG, run: refusal });
+  });
+
+  it('does not run again when the output holds a result, even if the error names the option', async () => {
+    const { calls, requester } = fake({
+      ...signedOut,
+      stderr: 'Warning: --debug-to-stderr writes the debug log here\n',
+    });
+    const attempt = await requester.attempt('claude');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(attempt.outcome, {
+      error: 'Claude Code /usage failed: Invalid API key · Please run /login',
+    });
+  });
+
+  it('runs again when the option is named on a later line of the error', async () => {
+    const { calls, requester } = fake(
+      { ...refusal, stderr: `Warning: config file not found\n${UNKNOWN_OPTION}` },
+      silentReport,
+    );
+    const attempt = await requester.attempt('claude');
+    assert.deepEqual(
+      calls.map((c) => c.args),
+      [WITH_LOG, WITHOUT_LOG],
+    );
+    assert.equal('error' in attempt.outcome, false);
+  });
+
+  it('does not run again when the run was killed', async () => {
+    const { calls, requester } = fake({ code: null, signal: 'SIGTERM', stdout: '', stderr: '' });
+    const attempt = await requester.attempt('claude');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(attempt.outcome, { error: 'Claude Code /usage timed out.' });
+  });
+
+  it('fails without a run when Claude Code cannot be started', async () => {
+    const { calls, requester } = fake(new Error('Claude Code not found on the PATH.'));
+    assert.deepEqual(await requester.attempt('claude'), {
+      startedAt: START,
+      endedAt: START,
+      command: COMMAND_WITH_LOG,
+      run: undefined,
+      outcome: { error: 'Claude Code not found on the PATH.' },
+    });
+    assert.equal(calls.length, 1);
   });
 });
 

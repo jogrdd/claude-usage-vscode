@@ -20,8 +20,8 @@ import {
 import type { Level, StatusParts, Thresholds, UsageData, WindowKey } from './usage';
 import { SharedCache, sharedFetch } from './sharedCache';
 import type { SharedState, WindowFetches } from './sharedCache';
-import { USAGE_ARGS, commandLine, failureFrom, readUsage, stderrMessage } from './cliUsage';
-import type { Attempt, ClaudeRun, Reading } from './cliUsage';
+import { DEBUG_LOG_ARG, UsageRequester } from './cliUsage';
+import type { ClaudeRun } from './cliUsage';
 import { entryLine, entryText, entryTime } from './requestLog';
 import {
   DEFAULT_SETTINGS,
@@ -94,8 +94,8 @@ let barStyleTrial: string | undefined;
  * with the scenario chosen through its commands (src/testProxy.ts) instead of running `claude`.
  */
 let proxyOn = false;
-/** Runs `claude -p /usage`, or asks the test proxy; chosen at activation. */
-let runUsage: (bin: string) => Promise<ClaudeRun> = runClaudeUsage;
+/** Requests the usage from `claude`, or from the test proxy; built at activation. */
+let requester: UsageRequester;
 /** The last reset of the testing environment this window started over from. */
 let knownResetAt: string | null = null;
 
@@ -128,11 +128,11 @@ function notFoundMessage(bin: string): string {
   return `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`;
 }
 
-/** Runs `claude -p /usage`; rejects only if it cannot be started. */
-function runClaudeUsage(bin: string): Promise<ClaudeRun> {
+/** Runs `claude` with `args`; rejects only if it cannot be started. */
+function runClaudeUsage(bin: string, args: readonly string[]): Promise<ClaudeRun> {
   return new Promise((resolve, reject) => {
     // stdin closed: otherwise claude waits 3 s for piped input.
-    const child = spawn(bin, USAGE_ARGS, {
+    const child = spawn(bin, args, {
       cwd: os.homedir(),
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: USAGE_TIMEOUT_MS,
@@ -164,29 +164,18 @@ function devDir(): string {
 }
 
 /** Answers as runClaudeUsage does, with the test proxy's scenario. */
-async function runTestProxy(bin: string): Promise<ClaudeRun> {
+async function runTestProxy(bin: string, args: readonly string[]): Promise<ClaudeRun> {
   const settings = readSettings(devDir());
   const { scenario } = settings;
-  if (scenario === 'passthrough') return runClaudeUsage(bin);
+  if (scenario === 'passthrough') return runClaudeUsage(bin, args);
   const callAt = Date.now();
   await new Promise((resolve) => setTimeout(resolve, answerDelay(Math.random())));
   if (scenario === 'notFound') throw new Error(notFoundMessage(bin));
   // Claude Code prints its times in the zone of the extension host, whose environment it gets.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return { ...scenarioRun(scenario, settings, callAt, zone, devDir()), endedAt: Date.now() };
-}
-
-/** The usage in what `claude -p /usage` printed. Throws an Error that says why there is none. */
-function usageFrom(run: ClaudeRun): Reading {
-  // The timeout kills the process with SIGTERM.
-  if (run.signal === 'SIGTERM') throw new Error('Claude Code /usage timed out.');
-  // A failure still prints its JSON result when it can: then the parser reports it.
-  if (run.code !== 0 && !run.stdout.trim()) {
-    // The debug log fills the standard error: the reason is the first line outside it.
-    const why = stderrMessage(run.stderr) || 'no output';
-    throw new Error(`Claude Code exited with ${run.signal ?? `code ${run.code}`}: ${why}`);
-  }
-  return readUsage(run.stdout, run.stderr, run.endedAt);
+  const withDebugLog = args.includes(DEBUG_LOG_ARG);
+  const run = scenarioRun(scenario, settings, callAt, zone, devDir(), withDebugLog);
+  return { ...run, endedAt: Date.now() };
 }
 
 /** Runs every window through one simulated cycle, then shows the real usage again. */
@@ -231,26 +220,11 @@ function adopt(state: SharedState): void {
 async function fetchUsage(force = false): Promise<void> {
   const baseMs = pollMs();
   const minAgeMs = force ? FORCED_MIN_AGE_MS : baseMs;
-  const host = { readState, attempt };
+  const host = { readState, attempt: () => requester.attempt(claudeBinary()) };
   const state = await sharedFetch(shared, host, { force, minAgeMs, baseMs, now: Date.now() });
   if (!state) return;
   adopt(state);
   render();
-}
-
-/** Asks Claude Code for the usage, or the test proxy in the development host. */
-async function attempt(): Promise<Attempt> {
-  const startedAt = Date.now();
-  const bin = claudeBinary();
-  const command = commandLine(bin);
-  let run: ClaudeRun | undefined;
-  try {
-    run = await runUsage(bin);
-    return { startedAt, endedAt: run.endedAt, command, run, outcome: usageFrom(run) };
-  } catch (e) {
-    const outcome = failureFrom(e);
-    return { startedAt, endedAt: run?.endedAt ?? Date.now(), command, run, outcome };
-  }
 }
 
 /** Shows at once what another window received. */
@@ -599,7 +573,7 @@ function createStatusItems(): void {
 export function activate(context: vscode.ExtensionContext): void {
   ctx = context;
   proxyOn = context.extensionMode === vscode.ExtensionMode.Development;
-  runUsage = proxyOn ? runTestProxy : runClaudeUsage;
+  requester = new UsageRequester(proxyOn ? runTestProxy : runClaudeUsage);
   createStatusItems();
 
   context.subscriptions.push(
