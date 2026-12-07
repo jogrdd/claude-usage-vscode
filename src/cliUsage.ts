@@ -153,6 +153,15 @@ export interface Reading {
   resetPassed: WindowKey | null;
 }
 
+/**
+ * Why a request gave no usage. `resetPassed` names the windows whose reset time had passed when
+ * that is why: every window of the report.
+ */
+export interface Failure {
+  error: string;
+  resetPassed?: WindowKey[];
+}
+
 /** One request for the usage: when it ran, what it ran and what came of it. */
 export interface Attempt {
   startedAt: number;
@@ -161,7 +170,7 @@ export interface Attempt {
   command: string;
   /** What the command printed; absent when it could not be started. */
   run?: ClaudeRun;
-  outcome: Reading | { error: string };
+  outcome: Reading | Failure;
 }
 
 /**
@@ -176,10 +185,26 @@ const WINDOW_NAMES: readonly [WindowKey, string][] = [
   ['seven_day', 'the weekly limit'],
 ];
 
+/** The usage printed is out of date: every window it holds is past its reset time. */
+export class ResetPassedError extends Error {
+  /** Those windows, in order. */
+  readonly windows: WindowKey[];
+
+  constructor(windows: WindowKey[]) {
+    const names = WINDOW_NAMES.filter(([key]) => windows.includes(key)).map(([, name]) => name);
+    super(
+      names.length > 1
+        ? "Claude Code's usage is out of date: both reset times have passed."
+        : `Claude Code's usage is out of date: ${names[0]}'s reset time has passed.`,
+    );
+    this.windows = windows;
+  }
+}
+
 /**
  * Reads the usage from what `claude` run with USAGE_ARGS printed and when it ended. Throws an
- * Error whose message says why no usage could be read, or why the usage printed is out of date:
- * every window it holds is past its reset time. A single window past it is named in the reading.
+ * Error whose message says why no usage could be read, or a ResetPassedError when every window
+ * it holds is past its reset time. A single window past it is named in the reading.
  */
 export function readUsage(stdout: string, stderr: string, endedAt: number): Reading {
   const msg = resultMessage(stdout);
@@ -199,7 +224,7 @@ export function readUsage(stdout: string, stderr: string, endedAt: number): Read
     return reset != null && Date.parse(reset) < endedAt - STALE_RESET_MARGIN_MS;
   });
   if (passed.length && passed.length === present.length)
-    throw new Error(`Claude Code's usage is out of date: ${passed[0][1]}'s reset time has passed.`);
+    throw new ResetPassedError(passed.map(([key]) => key));
   return {
     data,
     fetchedAt: endedAt - (log.ageSeconds ?? 0) * 1000,

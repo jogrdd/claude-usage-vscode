@@ -115,7 +115,7 @@ describe('scenarioRun', () => {
   it('fails as out of date once both resets set in the past have passed', () => {
     assert.throws(
       () => read('success', { sessionReset: CALL - 10 * MIN, weeklyReset: CALL - 10 * MIN }),
-      /the 5-hour session's reset time has passed/,
+      /both reset times have passed/,
     );
   });
 });

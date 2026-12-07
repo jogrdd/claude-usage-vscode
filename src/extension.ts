@@ -22,8 +22,8 @@ import {
 import type { Level, StatusParts, Thresholds, UsageData, WindowKey } from './usage';
 import { SharedCache, sharedFetch } from './sharedCache';
 import type { SharedState, WindowFetches } from './sharedCache';
-import { USAGE_ARGS, commandLine, readUsage, stderrMessage } from './cliUsage';
-import type { Attempt, ClaudeRun, Reading } from './cliUsage';
+import { ResetPassedError, USAGE_ARGS, commandLine, readUsage, stderrMessage } from './cliUsage';
+import type { Attempt, ClaudeRun, Failure, Reading } from './cliUsage';
 import { entryLine, entryText, entryTime } from './requestLog';
 import {
   DEFAULT_SETTINGS,
@@ -248,7 +248,11 @@ async function attempt(): Promise<Attempt> {
     run = await runUsage(bin);
     return { startedAt, endedAt: run.endedAt, command, run, outcome: usageFrom(run) };
   } catch (e) {
-    const outcome = { error: (e as Error).message };
+    const { message } = e as Error;
+    const outcome: Failure =
+      e instanceof ResetPassedError
+        ? { error: message, resetPassed: e.windows }
+        : { error: message };
     return { startedAt, endedAt: run?.endedAt ?? Date.now(), command, run, outcome };
   }
 }

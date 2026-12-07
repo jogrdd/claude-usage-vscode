@@ -231,6 +231,29 @@ describe('a window whose reset time had passed', () => {
     assert.ok(line?.includes('\nUsage: —\n'));
     assert.ok(line?.includes('<div class="fill under" style="width:0%"></div>'));
   });
+
+  it('shows the warning on both windows without usage under the error', () => {
+    const emptyWeekly: WindowState = { ...weekly, ...empty, key: 'seven_day', label: '7d' };
+    const error = "Claude Code's usage is out of date: both reset times have passed.";
+    const detailed = viewHtml(msg({ states: [empty, emptyWeekly], error }), localTime);
+    assert.ok(detailed.startsWith(`<div class="err">⚠ ${esc(error)} `));
+    assert.equal(
+      detailed.split('<span class="when">⚠ reset passed · not updated</span>').length,
+      3,
+    );
+    const compact = viewHtml(
+      msg({ design: 'compact', states: [empty, emptyWeekly], error }),
+      localTime,
+    );
+    assert.ok(compact.includes('<span class="ecell"'));
+    for (const label of ['5h', 'Week'])
+      assert.ok(
+        compactLine(compact, label)?.includes(
+          '<span class="pct">—</span><span class="reset">⚠ stale</span>',
+        ),
+        label,
+      );
+  });
 });
 
 describe('viewDesign', () => {

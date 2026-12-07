@@ -3,7 +3,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { errorReport } from './cliUsage.ts';
-import type { Attempt, Reading } from './cliUsage.ts';
+import type { Attempt, Failure, Reading } from './cliUsage.ts';
 import { writeAtomic } from './atomicFile.ts';
 import { RequestLog, runEntry } from './requestLog.ts';
 import { WINDOWS } from './usage.ts';
@@ -21,8 +21,8 @@ export interface SharedState {
   /** When the usage of each window in `data` was read. */
   fetched: WindowFetches;
   /**
-   * The windows whose reset time had passed in an answer whose other window's had not: their
-   * usage is not updated until an answer gives them a reset time that has not passed.
+   * The windows whose reset time had passed in an answer: their usage is not updated until an
+   * answer gives them a reset time that has not passed.
    */
   resetPassed: WindowKey[];
   /** Error of the last request, null if it succeeded. */
@@ -48,9 +48,9 @@ export function backoffDelay(count: number, baseMs: number): number {
 /**
  * The state after a request made at `attemptAt`, from the state before it and the request's
  * outcome: the usage read, or why there is none. A failure keeps the usage received before, when
- * each window's was read and which windows' reset had passed, and makes every window wait longer
- * after each failure in a row. A window's time never moves back: a reading older than the usage
- * shown keeps the time shown.
+ * each window's was read and which windows' reset had passed, adding those of an answer where
+ * every window's had, and makes every window wait longer after each failure in a row. A window's
+ * time never moves back: a reading older than the usage shown keeps the time shown.
  *
  * In a reading where one window's reset time has passed, that window keeps what it had and is
  * marked as such. As the answer is then inconsistent, another window takes its usage only when it
@@ -60,7 +60,7 @@ export function backoffDelay(count: number, baseMs: number): number {
  */
 export function nextState(
   prev: SharedState | null,
-  outcome: Reading | { error: string },
+  outcome: Reading | Failure,
   attemptAt: number,
   baseMs: number,
 ): SharedState {
@@ -70,7 +70,9 @@ export function nextState(
       attemptAt,
       data: prev?.data ?? null,
       fetched: prev?.fetched ?? {},
-      resetPassed: prev?.resetPassed ?? [],
+      resetPassed: WINDOWS.map((w) => w.key).filter(
+        (key) => prev?.resetPassed.includes(key) || outcome.resetPassed?.includes(key),
+      ),
       error: outcome.error,
       backoffUntil: attemptAt + backoffDelay(failureCount, baseMs),
       failureCount,

@@ -13,7 +13,7 @@ import {
   toFile,
 } from '../src/sharedCache.ts';
 import type { SharedState } from '../src/sharedCache.ts';
-import type { Reading } from '../src/cliUsage.ts';
+import type { Failure, Reading } from '../src/cliUsage.ts';
 
 const NOW = Date.parse('2026-01-01T12:00:00Z');
 const state = (over: Partial<SharedState> = {}): SharedState => ({
@@ -356,6 +356,67 @@ describe('nextState with a reset time passed in the answer', () => {
     const weeklyWarned = { ...start, resetPassed: ['seven_day' as const] };
     const next = nextState(weeklyWarned, sessionPassed(30), t('11:30:00'), POLL);
     assert.deepEqual(next.resetPassed, ['five_hour']);
+  });
+
+  const BOTH_PASSED = "Claude Code's usage is out of date: both reset times have passed.";
+  /** At 11:30, an answer whose two reset times have passed. */
+  const bothPassed: Failure = { error: BOTH_PASSED, resetPassed: ['five_hour', 'seven_day'] };
+
+  it('fails when every reset has passed, keeping the usage and times and marking both', () => {
+    assert.deepEqual(nextState(start, bothPassed, t('11:30:00'), POLL), {
+      ...start,
+      attemptAt: t('11:30:00'),
+      resetPassed: ['five_hour', 'seven_day'],
+      error: BOTH_PASSED,
+      backoffUntil: t('11:30:00') + POLL,
+      failureCount: 1,
+    });
+  });
+
+  it('marks both windows without usage when every reset has passed in the first answer', () => {
+    const next = nextState(null, bothPassed, t('11:30:00'), POLL);
+    assert.equal(next.data, null);
+    assert.deepEqual(next.fetched, {});
+    assert.deepEqual(next.resetPassed, ['five_hour', 'seven_day']);
+    assert.equal(next.error, BOTH_PASSED);
+  });
+
+  it('adds the passed window of a one-window answer to the window already marked', () => {
+    const warned = nextState(start, sessionPassed(33), t('11:30:00'), POLL);
+    const weeklyOnly: Failure = {
+      error: "Claude Code's usage is out of date: the weekly limit's reset time has passed.",
+      resetPassed: ['seven_day'],
+    };
+    const next = nextState(warned, weeklyOnly, t('11:32:00'), POLL);
+    assert.equal(next.error, weeklyOnly.error);
+    assert.deepEqual(next.resetPassed, ['five_hour', 'seven_day']);
+    assert.deepEqual(next.data, warned.data);
+    assert.deepEqual(next.fetched, warned.fetched);
+  });
+
+  it('keeps both marks through a failed refresh, then clears them with a consistent answer', () => {
+    const warned = nextState(start, bothPassed, t('11:30:00'), POLL);
+    const failed = nextState(
+      warned,
+      { error: 'Claude Code could not refresh the usage.' },
+      t('11:35:00'),
+      POLL,
+    );
+    assert.equal(failed.error, 'Claude Code could not refresh the usage.');
+    assert.deepEqual(failed.resetPassed, ['five_hour', 'seven_day']);
+    const consistent: Reading = {
+      data: {
+        five_hour: { utilization: 0, resets_at: null },
+        seven_day: { utilization: 2, resets_at: '2026-12-14T09:00:00.000Z' },
+      },
+      fetchedAt: t('11:40:01'),
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: null,
+    };
+    const next = nextState(failed, consistent, t('11:40:00'), POLL);
+    assert.deepEqual(next.resetPassed, []);
+    assert.equal(next.error, null);
   });
 });
 

@@ -259,20 +259,22 @@ describe('readUsage', () => {
     assert.equal(weekly.data.five_hour?.utilization, 4);
   });
 
-  it('fails when both windows reset more than 2 minutes before the end of the run', () => {
+  it('fails naming both windows when both reset more than 2 minutes before the end of the run', () => {
     assert.throws(
       () =>
         readUsage(output(report('Dec 4, 3pm (UTC)', 'Dec 4, 3pm (UTC)')), FRESH, at('15:10:00')),
       {
-        message: "Claude Code's usage is out of date: the 5-hour session's reset time has passed.",
+        message: "Claude Code's usage is out of date: both reset times have passed.",
+        windows: ['five_hour', 'seven_day'],
       },
     );
   });
 
-  it('fails when the only window of the report reset more than 2 minutes before its end', () => {
+  it('fails naming the only window of the report when it reset more than 2 minutes before its end', () => {
     const weeklyOnly = 'Current week (all models): 6% used · resets Dec 4, 3pm (UTC)';
     assert.throws(() => readUsage(output(weeklyOnly), FRESH, at('15:10:00')), {
       message: "Claude Code's usage is out of date: the weekly limit's reset time has passed.",
+      windows: ['seven_day'],
     });
   });
 
