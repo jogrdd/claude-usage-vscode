@@ -6,7 +6,11 @@ import { errorReport } from './cliUsage.ts';
 import type { Attempt, Reading } from './cliUsage.ts';
 import { writeAtomic } from './atomicFile.ts';
 import { RequestLog, runEntry } from './requestLog.ts';
-import type { UsageData } from './usage';
+import { WINDOWS } from './usage.ts';
+import type { UsageData, WindowFetch, WindowKey } from './usage.ts';
+
+/** When each window's usage was read; a window never read is absent. */
+export type WindowFetches = Partial<Record<WindowKey, WindowFetch>>;
 
 /** The outcome of the last request, as every window shows it. */
 export interface SharedState {
@@ -14,13 +18,8 @@ export interface SharedState {
   attemptAt: number;
   /** Last usage received, kept when a later request fails. */
   data: UsageData | null;
-  /** When `data` was received; 0 if never. */
-  dataAt: number;
-  /**
-   * Whether Claude Code's debug log did not tell if `data` was read when it was received:
-   * `dataAt` is then the latest time it may have been read.
-   */
-  dataUnconfirmed: boolean;
+  /** When the usage of each window in `data` was read. */
+  fetched: WindowFetches;
   /** Error of the last request, null if it succeeded. */
   error: string | null;
   /** After a failure, no window makes a scheduled request before this time. */
@@ -44,8 +43,8 @@ export function backoffDelay(count: number, baseMs: number): number {
 /**
  * The state after a request made at `attemptAt`, from the state before it and the request's
  * outcome: the usage read, or why there is none. A failure keeps the usage received before, and
- * whether it was confirmed, and makes every window wait longer after each failure in a row. The
- * time of the usage never moves back: a reading older than the usage shown keeps the time shown.
+ * when each window's was read, and makes every window wait longer after each failure in a row.
+ * A window's time never moves back: a reading older than the usage shown keeps the time shown.
  */
 export function nextState(
   prev: SharedState | null,
@@ -53,24 +52,29 @@ export function nextState(
   attemptAt: number,
   baseMs: number,
 ): SharedState {
-  const dataAt = prev?.dataAt ?? 0;
   if ('error' in outcome) {
     const failureCount = (prev?.failureCount ?? 0) + 1;
     return {
       attemptAt,
       data: prev?.data ?? null,
-      dataAt,
-      dataUnconfirmed: prev?.dataUnconfirmed ?? false,
+      fetched: prev?.fetched ?? {},
       error: outcome.error,
       backoffUntil: attemptAt + backoffDelay(failureCount, baseMs),
       failureCount,
     };
   }
+  const fetched: WindowFetches = {};
+  for (const { key } of WINDOWS) {
+    if (!outcome.data[key]) continue;
+    fetched[key] = {
+      at: Math.max(prev?.fetched[key]?.at ?? 0, outcome.fetchedAt),
+      unconfirmed: outcome.kind === 'unconfirmed',
+    };
+  }
   return {
     attemptAt,
     data: outcome.data,
-    dataAt: Math.max(dataAt, outcome.fetchedAt),
-    dataUnconfirmed: outcome.kind === 'unconfirmed',
+    fetched,
     error: null,
     backoffUntil: 0,
     failureCount: 0,
@@ -98,9 +102,9 @@ export function isFresh(
  * The state as written to disk: times are ISO 8601 strings in UTC (null when unset), readable
  * and free of any time zone or daylight saving offset. In memory they are epoch milliseconds.
  */
-type StateFile = Omit<SharedState, 'attemptAt' | 'dataAt' | 'backoffUntil'> & {
+type StateFile = Omit<SharedState, 'attemptAt' | 'fetched' | 'backoffUntil'> & {
   attemptAt: string;
-  dataAt: string | null;
+  fetched: Partial<Record<WindowKey, { at: string; unconfirmed: boolean }>>;
   backoffUntil: string | null;
 };
 
@@ -114,27 +118,68 @@ function fromIso(v: unknown): number {
 }
 
 export function toFile(state: SharedState): StateFile {
+  const fetched: StateFile['fetched'] = {};
+  for (const [key, fetch] of Object.entries(state.fetched) as [WindowKey, WindowFetch][])
+    fetched[key] = { at: new Date(fetch.at).toISOString(), unconfirmed: fetch.unconfirmed };
   return {
     ...state,
     attemptAt: new Date(state.attemptAt).toISOString(),
-    dataAt: toIso(state.dataAt),
+    fetched,
     backoffUntil: toIso(state.backoffUntil),
   };
 }
 
+/** The `fetched` of a file; null if a time in it is unreadable. */
+function fetchedFromFile(v: object): WindowFetches | null {
+  const f = v as Partial<Record<WindowKey, { at?: unknown; unconfirmed?: unknown } | null>>;
+  const fetched: WindowFetches = {};
+  for (const { key } of WINDOWS) {
+    const entry = f[key];
+    if (!entry) continue;
+    const at = fromIso(entry.at);
+    if (!at) return null;
+    fetched[key] = { at, unconfirmed: entry.unconfirmed === true };
+  }
+  return fetched;
+}
+
+/**
+ * The `fetched` of a file written before each window had its own time: its single time and
+ * mark, `dataAt` and `dataUnconfirmed`, apply to every window its usage holds. Null if the time
+ * is unreadable.
+ */
+function fetchedFromSingleTime(
+  data: UsageData | null,
+  dataAt: unknown,
+  unconfirmed: unknown,
+): WindowFetches | null {
+  const at = fromIso(dataAt);
+  if (!Number.isFinite(at)) return null;
+  const fetched: WindowFetches = {};
+  if (!at) return fetched;
+  for (const { key } of WINDOWS)
+    // Files written by earlier versions lack the mark.
+    if (data?.[key]) fetched[key] = { at, unconfirmed: unconfirmed === true };
+  return fetched;
+}
+
 export function fromFile(v: unknown): SharedState | null {
   if (typeof v !== 'object' || v === null) return null;
-  const f = v as Partial<Record<keyof SharedState, unknown>>;
-  const times = [fromIso(f.attemptAt), fromIso(f.dataAt), fromIso(f.backoffUntil)];
+  const f = v as Partial<Record<keyof SharedState | 'dataAt' | 'dataUnconfirmed', unknown>>;
+  const times = [fromIso(f.attemptAt), fromIso(f.backoffUntil)];
   // Files written before 0.1.1 also hold a `key`, which is ignored.
   if (!f.attemptAt || times.some((t) => !Number.isFinite(t))) return null;
-  const [attemptAt, dataAt, backoffUntil] = times;
+  const [attemptAt, backoffUntil] = times;
+  const data = (f.data ?? null) as UsageData | null;
+  const fetched =
+    typeof f.fetched === 'object' && f.fetched !== null
+      ? fetchedFromFile(f.fetched)
+      : fetchedFromSingleTime(data, f.dataAt, f.dataUnconfirmed);
+  if (!fetched) return null;
   return {
     attemptAt,
-    data: (f.data ?? null) as UsageData | null,
-    dataAt,
-    // Files written by earlier versions lack it.
-    dataUnconfirmed: f.dataUnconfirmed === true,
+    data,
+    fetched,
     error: typeof f.error === 'string' ? f.error : null,
     backoffUntil,
     // Files written before 0.1.1 lack it.

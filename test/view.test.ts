@@ -5,6 +5,8 @@ import type { ViewMessage } from '../src/view.ts';
 import type { WindowState } from '../src/usage.ts';
 import type { DaySegment } from '../src/weekDays.ts';
 
+/** Read at the same moment as the other window, confirmed. */
+const FETCH = { at: 1_700_000_000_000, unconfirmed: false };
 const session: WindowState = {
   key: 'five_hour',
   label: '5h',
@@ -15,6 +17,7 @@ const session: WindowState = {
   remain: 2 * 3600 + 13 * 60 + 20,
   level: 'warn',
   days: null,
+  fetch: FETCH,
 };
 const weekly: WindowState = {
   key: 'seven_day',
@@ -26,17 +29,19 @@ const weekly: WindowState = {
   remain: 354240,
   level: 'under',
   days: null,
+  fetch: FETCH,
 };
 /** Formats any fetch time as a fixed local time. */
 const localTime = () => '14:32:05';
+/** Formats a fetch time as its UTC time of day, to tell times apart. */
+const utcTime = (ms: number) => new Date(ms).toISOString().slice(11, 19);
+const at = (time: string) => Date.parse(`2026-12-07T${time}Z`);
 
 const msg = (over: Partial<ViewMessage> = {}): ViewMessage => ({
   design: 'detailed',
   states: [session, weekly],
   error: null,
-  source: 'fetched 1 min ago',
-  fetchedAt: 1_700_000_000_000,
-  fetchedUnconfirmed: false,
+  source: 'fetched never',
   ...over,
 });
 
@@ -98,14 +103,66 @@ describe('detailed view', () => {
     assert.ok(html.includes('<span class="when">resets in —</span>'));
   });
 
-  it('names the data source given by the extension when nothing was fetched', () => {
-    const html = viewHtml(msg({ fetchedAt: null, source: 'simulated data' }), localTime);
-    assert.ok(html.endsWith('line = elapsed time · simulated data</div>'));
+  it('names the data source given by the extension when no window shown was fetched', () => {
+    const states = [
+      { ...session, fetch: null },
+      { ...weekly, fetch: null },
+    ];
+    const html = viewHtml(msg({ states, source: 'preview, 12 s left' }), localTime);
+    assert.ok(html.endsWith('line = elapsed time · preview, 12 s left</div>'));
   });
 
   it('shows an unconfirmed fetch time as an upper bound', () => {
-    const html = viewHtml(msg({ fetchedUnconfirmed: true }), localTime);
+    const fetch = { ...FETCH, unconfirmed: true };
+    const states = [
+      { ...session, fetch },
+      { ...weekly, fetch },
+    ];
+    const html = viewHtml(msg({ states }), localTime);
     assert.ok(html.endsWith('line = elapsed time · fetched ≤ 14:32:05</div>'));
+  });
+
+  /** The footer's text after the legend, for the windows given. */
+  const foot = (states: ViewMessage['states']) => {
+    const html = viewHtml(msg({ states }), utcTime);
+    return html.slice(html.indexOf('line = elapsed time · ') + 22, -'</div>'.length);
+  };
+
+  it("gives each window's time in the footer when the windows were not read together", () => {
+    assert.equal(
+      foot([
+        { ...session, fetch: { at: at('10:00:00'), unconfirmed: false } },
+        { ...weekly, fetch: { at: at('11:30:05'), unconfirmed: true } },
+      ]),
+      'fetched 10:00:00 (5h session) / ≤ 11:30:05 (weekly)',
+    );
+  });
+
+  it('gives each window its time when the times match but only one is unconfirmed', () => {
+    assert.equal(
+      foot([
+        { ...session, fetch: { at: at('10:00:00'), unconfirmed: true } },
+        { ...weekly, fetch: { at: at('10:00:00'), unconfirmed: false } },
+      ]),
+      'fetched ≤ 10:00:00 (5h session) / 10:00:00 (weekly)',
+    );
+  });
+
+  it('leaves a hidden window out of the footer', () => {
+    assert.equal(
+      foot([null, { ...weekly, fetch: { at: at('11:30:05'), unconfirmed: true } }]),
+      'fetched ≤ 11:30:05',
+    );
+  });
+
+  it('says never for a window shown that was never read, beside one that was', () => {
+    assert.equal(
+      foot([
+        { ...session, fetch: null },
+        { ...weekly, fetch: { at: at('11:30:05'), unconfirmed: true } },
+      ]),
+      'fetched never (5h session) / ≤ 11:30:05 (weekly)',
+    );
   });
 });
 
@@ -129,7 +186,7 @@ describe('before any data', () => {
     const html = viewHtml(msg({ states: [null, null], error: 'Not read.' }), localTime);
     assert.ok(html.startsWith('<div class="err">⚠ Not read. '));
     assert.ok(
-      html.endsWith('<div class="foot">Bar = usage · line = elapsed time · fetched 14:32:05</div>'),
+      html.endsWith('<div class="foot">Bar = usage · line = elapsed time · fetched never</div>'),
     );
   });
 });
@@ -179,17 +236,30 @@ describe('compact view', () => {
       'Weekly\nUsage: 20%\nElapsed time: 55%\nResets in 4.1 days\n' +
         'Bar = usage · line = elapsed time · fetched 14:32:05',
     );
+    const preview = compact({
+      states: [{ ...session, fetch: null }, null],
+      source: 'preview, 12 s left',
+    });
     assert.equal(
-      lineTitle(compact({ fetchedAt: null, source: 'preview, 12 s left' }), '5h'),
+      lineTitle(preview, '5h'),
       '5-hour session\nUsage: 62%\nElapsed time: 40%\nResets in 2h 13m\n' +
         'Bar = usage · line = elapsed time · preview, 12 s left',
     );
   });
 
-  it("shows an unconfirmed fetch time as an upper bound in the line's tooltip", () => {
-    assert.ok(
-      lineTitle(compact({ fetchedUnconfirmed: true }), 'Week').endsWith('· fetched ≤ 14:32:05'),
+  it("gives each line's tooltip its own window's fetch time, unconfirmed as an upper bound", () => {
+    const html = viewHtml(
+      msg({
+        design: 'compact',
+        states: [
+          { ...session, fetch: { at: at('10:00:00'), unconfirmed: false } },
+          { ...weekly, fetch: { at: at('11:30:05'), unconfirmed: true } },
+        ],
+      }),
+      utcTime,
     );
+    assert.ok(lineTitle(html, '5h').endsWith('· fetched 10:00:00'));
+    assert.ok(lineTitle(html, 'Week').endsWith('· fetched ≤ 11:30:05'));
   });
 
   it('shows no elapsed-time line and a dash when the elapsed time is unknown', () => {

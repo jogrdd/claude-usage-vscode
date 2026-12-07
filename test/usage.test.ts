@@ -41,10 +41,10 @@ const WEEKEND_HALF: WeekCalendar = { weights: [1, 1, 1, 1, 1, 0.5, 0.5], timeZon
 
 describe('windowState', () => {
   it('returns null when the window is missing or has no utilization', () => {
-    assert.equal(windowState(FIVE_HOUR, null, undefined, CAL, NOW), null);
-    assert.equal(windowState(FIVE_HOUR, {}, undefined, CAL, NOW), null);
+    assert.equal(windowState(FIVE_HOUR, null, null, undefined, CAL, NOW), null);
+    assert.equal(windowState(FIVE_HOUR, {}, null, undefined, CAL, NOW), null);
     assert.equal(
-      windowState(FIVE_HOUR, { five_hour: { utilization: null } }, undefined, CAL, NOW),
+      windowState(FIVE_HOUR, { five_hour: { utilization: null } }, null, undefined, CAL, NOW),
       null,
     );
   });
@@ -54,6 +54,7 @@ describe('windowState', () => {
     const st = windowState(
       FIVE_HOUR,
       { five_hour: { utilization: 50, resets_at: inSeconds(3600) } },
+      null,
       undefined,
       CAL,
       NOW,
@@ -68,6 +69,7 @@ describe('windowState', () => {
     const st = windowState(
       SEVEN_DAY,
       { seven_day: { utilization: 60, resets_at: inSeconds(3.5 * 86400) } }, // 50% elapsed
+      null,
       { yellow: 10, red: 25, base: 'total' },
       CAL,
       NOW,
@@ -76,7 +78,14 @@ describe('windowState', () => {
   });
 
   it('clamps utilization and treats unknown reset time as under', () => {
-    const st = windowState(FIVE_HOUR, { five_hour: { utilization: 140 } }, undefined, CAL, NOW);
+    const st = windowState(
+      FIVE_HOUR,
+      { five_hour: { utilization: 140 } },
+      null,
+      undefined,
+      CAL,
+      NOW,
+    );
     assert.ok(st);
     assert.equal(st.used, 100);
     assert.equal(st.time, null);
@@ -87,17 +96,17 @@ describe('windowState', () => {
     // A week reset on Monday at midnight in Paris, at the end of Saturday: 5.5 of 6 days.
     const data = { seven_day: { utilization: 95, resets_at: '2026-12-14T00:00+01:00' } };
     const now = Date.parse('2026-12-13T00:00+01:00');
-    const weighted = windowState(SEVEN_DAY, data, DEFAULT_THRESHOLDS, WEEKEND_HALF, now);
+    const weighted = windowState(SEVEN_DAY, data, null, DEFAULT_THRESHOLDS, WEEKEND_HALF, now);
     assert.equal(Math.round((weighted?.time ?? -1) * 100) / 100, 91.67);
     assert.equal(weighted?.level, 'warn');
-    const even = windowState(SEVEN_DAY, data, DEFAULT_THRESHOLDS, CAL, now);
+    const even = windowState(SEVEN_DAY, data, null, DEFAULT_THRESHOLDS, CAL, now);
     assert.equal(Math.round((even?.time ?? -1) * 100) / 100, 85.71);
     assert.equal(even?.level, 'bad');
   });
 
   it('gives the weekly window its day segments', () => {
     const data = { seven_day: { utilization: 10, resets_at: '2026-12-10T00:00+01:00' } };
-    const st = windowState(SEVEN_DAY, data, undefined, WEEKEND_HALF, NOW);
+    const st = windowState(SEVEN_DAY, data, null, undefined, WEEKEND_HALF, NOW);
     assert.deepEqual(
       st?.days?.map((d) => d.label),
       ['Th', 'Fr', 'Sa', 'Su', 'Mo', 'Tu', 'We'],
@@ -108,7 +117,7 @@ describe('windowState', () => {
     const timeZone = daysTimeZone('', undefined, 'Etc/Unknown');
     // Reset on Monday at midnight UTC: seven whole days, where Paris would split eight.
     const data = { seven_day: { utilization: 10, resets_at: '2026-01-05T00:00:00Z' } };
-    const st = windowState(SEVEN_DAY, data, undefined, { ...CAL, timeZone }, NOW);
+    const st = windowState(SEVEN_DAY, data, null, undefined, { ...CAL, timeZone }, NOW);
     assert.equal(st?.time, 50);
     assert.deepEqual(
       st?.days?.map((d) => d.label),
@@ -120,6 +129,7 @@ describe('windowState', () => {
     const st = windowState(
       SEVEN_DAY,
       { seven_day: { utilization: 30, resets_at: null } },
+      null,
       undefined,
       WEEKEND_HALF,
       NOW,
@@ -130,10 +140,17 @@ describe('windowState', () => {
     assert.equal(st.days, null);
   });
 
+  it("carries when the window's usage was read", () => {
+    const data = { five_hour: { utilization: 50, resets_at: inSeconds(3600) } };
+    const fetch = { at: NOW - 60_000, unconfirmed: true };
+    assert.deepEqual(windowState(FIVE_HOUR, data, fetch, undefined, CAL, NOW)?.fetch, fetch);
+    assert.equal(windowState(FIVE_HOUR, data, null, undefined, CAL, NOW)?.fetch, null);
+  });
+
   it('leaves the 5-hour window as it is, whatever the day weights', () => {
     const data = { five_hour: { utilization: 50, resets_at: inSeconds(3600) } };
-    const weighted = windowState(FIVE_HOUR, data, undefined, WEEKEND_HALF, NOW);
-    assert.deepEqual(weighted, windowState(FIVE_HOUR, data, undefined, CAL, NOW));
+    const weighted = windowState(FIVE_HOUR, data, null, undefined, WEEKEND_HALF, NOW);
+    assert.deepEqual(weighted, windowState(FIVE_HOUR, data, null, undefined, CAL, NOW));
     assert.equal(weighted?.time, 80);
     assert.equal(weighted?.days, null);
   });
@@ -195,7 +212,7 @@ describe('levelFor', () => {
 
 describe('isUnstarted', () => {
   const state = (d: UsageData[string]) =>
-    windowState(FIVE_HOUR, { five_hour: d }, undefined, CAL, NOW);
+    windowState(FIVE_HOUR, { five_hour: d }, null, undefined, CAL, NOW);
 
   it('is true at 0% with no reset time, missing or unreadable', () => {
     for (const d of [{ utilization: 0, resets_at: null }, { utilization: 0 }]) {
@@ -226,6 +243,7 @@ describe('shownStates', () => {
     remain,
     level: 'under',
     days: null,
+    fetch: null,
   });
   const unstarted = st(FIVE_HOUR, 0, null);
   const week = st(SEVEN_DAY, 30, 86400);
@@ -309,17 +327,20 @@ describe('fmtAgo', () => {
 describe('fetchedSource', () => {
   const AT = Date.parse('2026-12-04T15:18:07Z');
 
+  const confirmed = { at: AT, unconfirmed: false };
+  const unconfirmed = { at: AT, unconfirmed: true };
+
   it('says how long ago the usage was fetched, or never', () => {
-    assert.equal(fetchedSource(AT, false, AT), 'fetched just now');
-    assert.equal(fetchedSource(AT, false, AT + 3 * 60_000), 'fetched 3 min ago');
-    assert.equal(fetchedSource(0, false, AT), 'fetched never');
+    assert.equal(fetchedSource(confirmed, AT), 'fetched just now');
+    assert.equal(fetchedSource(confirmed, AT + 3 * 60_000), 'fetched 3 min ago');
+    assert.equal(fetchedSource(null, AT), 'fetched never');
   });
 
   it('gives an unconfirmed age as a lower bound', () => {
-    assert.equal(fetchedSource(AT, true, AT), 'fetched ≥ 0 min ago');
-    assert.equal(fetchedSource(AT, true, AT + 59_999), 'fetched ≥ 0 min ago');
-    assert.equal(fetchedSource(AT, true, AT + 3 * 60_000), 'fetched ≥ 3 min ago');
-    assert.equal(fetchedSource(AT, true, AT + 65 * 60_000), 'fetched ≥ 1h05 ago');
+    assert.equal(fetchedSource(unconfirmed, AT), 'fetched ≥ 0 min ago');
+    assert.equal(fetchedSource(unconfirmed, AT + 59_999), 'fetched ≥ 0 min ago');
+    assert.equal(fetchedSource(unconfirmed, AT + 3 * 60_000), 'fetched ≥ 3 min ago');
+    assert.equal(fetchedSource(unconfirmed, AT + 65 * 60_000), 'fetched ≥ 1h05 ago');
   });
 });
 
@@ -425,7 +446,7 @@ describe('simulationStep', () => {
   const CYCLE = PERIOD * WINDOWS.length;
   /** A window of a step, evaluated at its simulated time. */
   const stateOf = (w: WindowDef, step: SimulationStep) =>
-    windowState(w, step.data, undefined, CAL, step.clock[w.key]);
+    windowState(w, step.data, null, undefined, CAL, step.clock[w.key]);
   /** Usage and elapsed time of both windows, rounded to the percent. */
   const shown = (step: SimulationStep) =>
     [FIVE_HOUR, SEVEN_DAY].map((w) => {

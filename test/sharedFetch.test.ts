@@ -15,8 +15,7 @@ const usage = { five_hour: { utilization: 4, resets_at: '2026-12-06T18:00:00.000
 const state = (over: Partial<SharedState> = {}): SharedState => ({
   attemptAt: NOW - 5 * MIN,
   data: { five_hour: { utilization: 2, resets_at: '2026-12-06T18:00:00.000Z' } },
-  dataAt: NOW - 5 * MIN,
-  dataUnconfirmed: false,
+  fetched: { five_hour: { at: NOW - 5 * MIN, unconfirmed: false } },
   error: null,
   backoffUntil: 0,
   failureCount: 0,
@@ -68,7 +67,12 @@ describe('sharedFetch', () => {
   it('writes and returns the usage read, and releases the lock', async () => {
     cache.write(state());
     const next = await sharedFetch(cache, host(success), options());
-    const expected = { ...state(), attemptAt: NOW, data: usage, dataAt: NOW + 800 };
+    const expected = {
+      ...state(),
+      attemptAt: NOW,
+      data: usage,
+      fetched: { five_hour: { at: NOW + 800, unconfirmed: false } },
+    };
     assert.deepEqual(next, expected);
     assert.deepEqual(cache.read(), expected);
     assert.equal(existsSync(cache.errorFile), false);

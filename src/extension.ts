@@ -21,7 +21,7 @@ import {
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData } from './usage';
 import { SharedCache, sharedFetch } from './sharedCache';
-import type { SharedState } from './sharedCache';
+import type { SharedState, WindowFetches } from './sharedCache';
 import { USAGE_ARGS, commandLine, readUsage, stderrMessage } from './cliUsage';
 import type { Attempt, ClaudeRun, Reading } from './cliUsage';
 import { entryLine, entryText, entryTime } from './requestLog';
@@ -68,9 +68,8 @@ let statusItems: vscode.StatusBarItem[] = [];
 let view: vscode.WebviewView | undefined;
 let lastData: UsageData | null = null;
 let lastError: string | null = null;
-let lastFetch = 0;
-/** Whether lastFetch is only the latest time the usage may have been read. */
-let lastUnconfirmed = false;
+/** When each window of lastData was read. */
+let lastFetched: WindowFetches = {};
 let pollTimer: NodeJS.Timeout | undefined;
 let tickTimer: NodeJS.Timeout | undefined;
 /** Shared with the other windows; set by openShared() at activation. */
@@ -217,8 +216,7 @@ function readState(): SharedState | null {
 function adopt(state: SharedState): void {
   lastState = state;
   lastData = state.data;
-  lastFetch = state.dataAt;
-  lastUnconfirmed = state.dataUnconfirmed;
+  lastFetched = state.fetched;
   lastError = state.error;
 }
 
@@ -265,8 +263,7 @@ function startOver(): void {
   openShared();
   lastState = null;
   lastData = null;
-  lastFetch = 0;
-  lastUnconfirmed = false;
+  lastFetched = {};
   lastError = null;
   render();
   void fetchUsage();
@@ -427,15 +424,17 @@ function render(): void {
   const style = barStyle(barStyleTrial ?? cfg<string>('statusBar.barStyle'));
   const now = Date.now();
   const step = preview && simulationStep(now - preview.start, PREVIEW_PERIOD_MS, preview.start);
-  const data = step ? step.data : lastData;
   const error = step ? null : errorText(now);
   const { states, placeholder } = shownStates(
-    WINDOWS.map((w) => windowState(w, data, limits, days, step ? step.clock[w.key] : now)),
+    WINDOWS.map((w) =>
+      step
+        ? windowState(w, step.data, null, limits, days, step.clock[w.key])
+        : windowState(w, lastData, lastFetched[w.key] ?? null, limits, days, now),
+    ),
     cfg<boolean>('hideUnstartedSession') ?? false,
   );
-  const source = preview
-    ? `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left`
-    : fetchedSource(lastFetch, lastUnconfirmed, now);
+  const previewSource =
+    preview && `preview, ${Math.ceil((preview.endsAt - Date.now()) / 1000)} s left`;
   const click = preview ? 'end the preview' : 'refresh';
   const beaker = preview || proxyOn ? '$(beaker) ' : '';
   const proxyLine = proxyOn
@@ -465,6 +464,7 @@ function render(): void {
       st.time == null
         ? '—'
         : (st.used - st.time >= 0 ? '+' : '') + (st.used - st.time).toFixed(0) + ' pts';
+    const source = previewSource || fetchedSource(st.fetch, now);
     item.tooltip = tooltip(
       `**Claude ${st.label === '5h' ? '5-hour session' : 'weekly'} limit**\n\n` +
         `- Usage: **${st.used.toFixed(1)}%**\n` +
@@ -477,15 +477,12 @@ function render(): void {
     item.show();
   });
 
-  const fetchedAt = preview || !lastFetch ? null : lastFetch;
   if (view)
     void view.webview.postMessage({
       design: viewDesign(cfg('view.design')),
       states,
       error,
-      source,
-      fetchedAt,
-      fetchedUnconfirmed: lastUnconfirmed,
+      source: previewSource || fetchedSource(null),
     } satisfies ViewMessage);
 }
 

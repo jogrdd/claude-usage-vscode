@@ -1,6 +1,6 @@
 // Content of the Claude Usage view. Pure: no `vscode`, no DOM, so it runs in the webview
 // (bundled by src/webview.ts) and in plain Node tests.
-import type { WindowState } from './usage';
+import type { WindowFetch, WindowState } from './usage';
 
 /** How the view lays out the windows: two lines each, or one line each. */
 export type ViewDesign = 'detailed' | 'compact';
@@ -12,18 +12,15 @@ export const viewDesign = (value: unknown): ViewDesign =>
 /** Message posted to the webview on every render. */
 export interface ViewMessage {
   design: ViewDesign;
+  /**
+   * Each window carries when its usage was read, which the view shows as a local time: it runs
+   * in the VS Code UI, which knows the user's time zone, unlike the extension host (UTC in most
+   * containers).
+   */
   states: (WindowState | null)[];
   error: string | null;
-  /** Where the data comes from, e.g. "fetched 2 min ago". */
+  /** Where the data comes from when no window shown was read, e.g. "fetched never" or the preview. */
   source: string;
-  /**
-   * When the real usage was fetched (epoch ms), null in a simulation or before any fetch. The
-   * view shows it as a local time: it runs in the VS Code UI, which knows the user's time zone,
-   * unlike the extension host (UTC in most containers).
-   */
-  fetchedAt: number | null;
-  /** Whether `fetchedAt` is only the latest time the usage may have been read. */
-  fetchedUnconfirmed: boolean;
 }
 
 /** Text that shows as is in HTML, in content and in attribute values. */
@@ -37,17 +34,32 @@ export function fmtReset(s: number | null): string {
   return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
 }
 
+/** Formats a time (epoch ms) in the user's time zone, which only the webview knows. */
+type LocalTime = (ms: number) => string;
+
+/** When a window's usage was read: "14:32:05", "≤ 14:32:05" when unconfirmed, "never". */
+const fetchTime = (fetch: WindowFetch | null, localTime: LocalTime): string =>
+  fetch ? `${fetch.unconfirmed ? '≤ ' : ''}${localTime(fetch.at)}` : 'never';
+
 /**
- * The view's HTML for a message. `localTime` formats the fetch time (epoch ms) in the user's
- * time zone, which only the webview knows.
+ * When the windows shown were read: one time when they all read the same, else each window's,
+ * e.g. "fetched 10:00:00 (5h session) / ≤ 11:30:05 (weekly)". The message's source when none
+ * was read.
  */
-export function viewHtml(msg: ViewMessage, localTime: (ms: number) => string): string {
+function footSource({ states, source }: ViewMessage, localTime: LocalTime): string {
+  const shown = states.filter((st) => st != null);
+  if (!shown.some((st) => st.fetch)) return source;
+  const times = shown.map((st) => fetchTime(st.fetch, localTime));
+  if (times.every((t) => t === times[0])) return `fetched ${times[0]}`;
+  const name = (st: WindowState) => (st.label === '5h' ? '5h session' : 'weekly');
+  return `fetched ${shown.map((st, i) => `${times[i]} (${name(st)})`).join(' / ')}`;
+}
+
+/** The view's HTML for a message. */
+export function viewHtml(msg: ViewMessage, localTime: LocalTime): string {
   // Before any data, both designs show the same placeholder.
   if (!msg.error && !msg.states.some(Boolean)) return 'Loading…';
-  const source = msg.fetchedAt
-    ? `fetched ${msg.fetchedUnconfirmed ? '≤ ' : ''}${localTime(msg.fetchedAt)}`
-    : msg.source;
-  return msg.design === 'compact' ? compactHtml(msg, source) : detailedHtml(msg, source);
+  return msg.design === 'compact' ? compactHtml(msg, localTime) : detailedHtml(msg, localTime);
 }
 
 const LEGEND = 'Bar = usage · line = elapsed time';
@@ -96,7 +108,8 @@ function bar(st: WindowState, labels: boolean): string {
  * text sits between the name and the numbers, which the page's styles never shrink: it is the
  * one cut when the line lacks room.
  */
-function detailedHtml({ states, error }: ViewMessage, source: string): string {
+function detailedHtml(msg: ViewMessage, localTime: LocalTime): string {
+  const { states, error } = msg;
   let h = error
     ? `<div class="err">⚠ ${esc(error)} <a href="#" id="details">Show details</a></div>`
     : '';
@@ -110,14 +123,14 @@ function detailedHtml({ states, error }: ViewMessage, source: string): string {
       bar(st, true) +
       '</div>';
   }
-  return h + `<div class="foot">${LEGEND} · ${esc(source)}</div>`;
+  return h + `<div class="foot">${LEGEND} · ${esc(footSource(msg, localTime))}</div>`;
 }
 
 /**
  * One line per window (label, bar, usage, reset) in a grid that aligns them in columns; the
  * details go in each line's tooltip. An error takes a column on the left, so it adds no height.
  */
-function compactHtml({ states, error }: ViewMessage, source: string): string {
+function compactHtml({ states, error, source }: ViewMessage, localTime: LocalTime): string {
   const shown = states.filter((st) => st != null);
   let h = '';
   if (error) {
@@ -131,9 +144,10 @@ function compactHtml({ states, error }: ViewMessage, source: string): string {
   }
   for (const st of shown) {
     const t = st.time == null ? '—' : `${Math.round(st.time)}%`;
+    const fetched = st.fetch ? `fetched ${fetchTime(st.fetch, localTime)}` : source;
     const title = esc(
       `${windowName(st)}\nUsage: ${Math.round(st.used)}%\nElapsed time: ${t}\n` +
-        `Resets in ${fmtReset(st.remain)}\n${LEGEND} · ${source}`,
+        `Resets in ${fmtReset(st.remain)}\n${LEGEND} · ${fetched}`,
     );
     h +=
       `<div class="line" title="${title}">` +
