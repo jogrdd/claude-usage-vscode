@@ -42,7 +42,7 @@ In the Extension Development Host, the extension does not run `claude`: a test p
 | Endpoint failed      | The report, with a log saying the endpoint could not be reached: a failure                   |
 | Answer without usage | The report, with a log saying the endpoint answered without usage: a failure                 |
 | Silent log           | The report, with a log that says neither: unconfirmed usage (`fetched ≤`)                    |
-| Old Claude Code      | Exit code 1: `error: unknown option '--debug-to-stderr'`                                     |
+| Old Claude Code      | Refuses `--debug-to-stderr` (exit code 1); without it, the report with no debug log          |
 | Signed out           | An error result: `Invalid API key · Please run /login`                                       |
 | Timed out            | Killed by the timeout                                                                        |
 | Not found            | The failure of a missing `claude`                                                            |
@@ -51,6 +51,8 @@ In the Extension Development Host, the extension does not run `claude`: a test p
 By default the simulated report shows a 5-hour session that has not started, 0 % with no reset, and 6 % for the week, with a reset 4 days after each call. **Set session usage** and **Set weekly usage** take a % from 0 to 100. **Set session reset** and **Set weekly reset** take a date and time in your time zone (`2026-12-08 18:00`) or an offset from now (`+2h10`, `-10m`), kept as that time once it has passed; `none` gives a session that has not started: no reset, and its usage becomes 0 %; setting its usage then starts it, with a reset 5 hours later. Empty restores the default.
 
 The development host keeps its shared state, the proxy's settings and the custom files in a folder of its own, `development` in the extension's global storage, for example `~/.config/Code/User/globalStorage/jogrdd.claude-usage-hpee5o/development` on Linux, or `~/.vscode-server/data/User/globalStorage/jogrdd.claude-usage-hpee5o/development` in the dev container. The **Custom** line of the scenario list shows its path. The custom scenario prints each file as it is; with one of them missing, it exits with code 1 and that output is empty.
+
+Like Claude Code, the proxy prints a debug log only when asked for it with `--debug-to-stderr`. Without it, every scenario, the custom one included, answers with nothing on standard error. A window that has met **Old Claude Code** asks without it until it is reloaded, so every scenario then reads as unconfirmed (`fetched ≤`).
 
 **Reset testing environment** deletes the files the extension writes in that folder (not the custom files), restores the proxy's defaults, and starts every development host window over.
 

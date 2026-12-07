@@ -64,7 +64,7 @@ extension shows an error and each window gets the warning.
 that made none; pick one to see everything Claude Code printed.
 
 - **Requirements**: Claude Code signed in with a Claude plan (Pro, Max…). An API key login has no plan limits to show.
-  A Claude Code too old to print its debug log (`--debug-to-stderr`) shows an error; tested with 2.1.337.
+  A Claude Code too old to print its debug log (`--debug-to-stderr`) still shows the usage, as `fetched ≤`.
 - **Which `claude`**: the one that comes with the Claude Code extension, else `claude` on the PATH. Set
   `claudePath` to use another one.
 - **How often**: every `pollSeconds` (default 120 s), once for all open VS Code windows that use the same Claude login.
