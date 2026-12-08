@@ -78,7 +78,8 @@ const pct = (n: number): string => `${+n.toFixed(3)}%`;
 
 /**
  * The day segments of a window over its track: a thin boundary where each day starts, except the
- * first, and a fainter mark at each gap between two blocks of work hours of a day. With `labels`, each segment carries its day's label, twice: once for the empty part of
+ * first, and two ticks at the track's edges at each gap between two blocks of work hours of a day,
+ * which leave its middle clear for the labels. With `labels`, each segment carries its day's label, twice: once for the empty part of
  * the track, once for the part under the fill, each copy clipped to its part, so the page's styles
  * can give each the color that reads over it. A segment too narrow for its label hides it, by the
  * page's styles; every segment keeps its width.

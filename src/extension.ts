@@ -488,8 +488,9 @@ function viewPage(webview: vscode.Webview): string {
      when the week resets at 23:59, would cut the corner of the fill. */
   .days { clip-path: inset(0 3px); }
   .days i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
-  /* A gap between two blocks of work hours of a day: shorter and fainter than a day boundary. */
-  .days i.gap { top: 3px; bottom: 3px; opacity: .45; }
+  /* A gap between two blocks of work hours of a day: a day boundary cut to two ticks at the track's
+     edges, so it leaves the labels clear. */
+  .days i.gap { background: linear-gradient(var(--bg) 3px, transparent 3px calc(100% - 3px), var(--bg) calc(100% - 3px)); }
   /* The time outside the work hours: thin stripes of the view's background, over the fill and the
      track, cut to the track's rounded ends. */
   .off-hours { position: absolute; inset: 0; border-radius: 3px; overflow: hidden; pointer-events: none; }
