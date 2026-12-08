@@ -28,6 +28,8 @@ export interface WeekCalendar {
   hours: readonly (readonly Block[])[];
   /** Time zone the days start and end in, a name Intl.DateTimeFormat accepts. */
   timeZone: string;
+  /** A fallback replaced the weights or hours of the settings, which give no time to count. */
+  misconfigured: boolean;
 }
 
 /** One day of a window, as the view draws it on the window's bar. */
@@ -78,7 +80,7 @@ const dayHours = (raw: unknown): (readonly Block[])[] => {
  * The calendar of the settings `claudeUsage.dayWeights` (`rawWeights`) and
  * `claudeUsage.dayHours` (`rawHours`), in `timeZone`. When every day weighs 0, every day weighs 1;
  * when no day has work hours, every day has the whole day; when still no day has both, every day
- * weighs 1 with the whole day.
+ * weighs 1 with the whole day. Any of these fallbacks marks the calendar misconfigured.
  */
 export function weekCalendar(
   rawWeights: unknown,
@@ -87,13 +89,21 @@ export function weekCalendar(
 ): WeekCalendar {
   let weights: readonly number[] = dayWeights(rawWeights);
   let hours: readonly (readonly Block[])[] = dayHours(rawHours);
-  if (!weights.some((w) => w > 0)) weights = EVEN;
-  if (hours.every((blocks) => blocks.length === 0)) hours = WHOLE_WEEK;
+  let misconfigured = false;
+  if (!weights.some((w) => w > 0)) {
+    weights = EVEN;
+    misconfigured = true;
+  }
+  if (hours.every((blocks) => blocks.length === 0)) {
+    hours = WHOLE_WEEK;
+    misconfigured = true;
+  }
   if (!weights.some((w, day) => w > 0 && hours[day].length > 0)) {
     weights = EVEN;
     hours = WHOLE_WEEK;
+    misconfigured = true;
   }
-  return { weights, hours, timeZone };
+  return { weights, hours, timeZone, misconfigured };
 }
 
 const DAY_MS = 86_400_000;

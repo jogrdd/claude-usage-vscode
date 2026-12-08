@@ -40,12 +40,18 @@ function whole() {
   return Array.from({ length: 7 }, () => WHOLE_DAY);
 }
 /** Every day weighs the same: the weekly elapsed time grows evenly. */
-const CAL: WeekCalendar = { weights: [1, 1, 1, 1, 1, 1, 1], hours: whole(), timeZone: 'UTC' };
+const CAL: WeekCalendar = {
+  weights: [1, 1, 1, 1, 1, 1, 1],
+  hours: whole(),
+  timeZone: 'UTC',
+  misconfigured: false,
+};
 /** Weight 1, except Saturday and Sunday 0.5, in Paris. */
 const WEEKEND_HALF: WeekCalendar = {
   weights: [1, 1, 1, 1, 1, 0.5, 0.5],
   hours: whole(),
   timeZone: 'Europe/Paris',
+  misconfigured: false,
 };
 
 describe('windowState', () => {

@@ -46,6 +46,7 @@ const ctx: ItemContext = {
   click: 'refresh',
   beaker: false,
   proxyLine: '',
+  misconfigured: false,
   now: NOW,
 };
 
@@ -106,6 +107,18 @@ describe('statusItem', () => {
     assert.equal(s.text, '5h 40% ⏱60%');
     assert.ok(s.tooltip.includes('- Elapsed time: **60%** (resets in 2h00)\n- Pace: -20 pts'));
     assert.ok(!s.tooltip.includes('⚠'));
+  });
+
+  it('warns in the weekly tooltip, after the pace, while the day weights and hours fall back', () => {
+    const line = '⚠ Day weight/hours misconfiguration';
+    const misconfigured = { ...ctx, misconfigured: true };
+    const w = statusItem(weekly, misconfigured);
+    assert.ok(w.tooltip.includes(`- Pace: -22 pts\n\n${line}\n\n_Fetched`), w.tooltip);
+    assert.equal(w.text, '7d 33% ⏱55%');
+    const passed = statusItem({ ...weekly, resetPassed: true }, misconfigured).tooltip;
+    assert.ok(passed.includes(`- Pace: -22 pts\n\n${line}\n\n${PASSED}`), passed);
+    assert.ok(!statusItem(session, misconfigured).tooltip.includes(line));
+    assert.ok(!statusItem(weekly, ctx).tooltip.includes(line));
   });
 
   it('shows the preview or the test proxy', () => {

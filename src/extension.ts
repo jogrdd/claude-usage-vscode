@@ -424,6 +424,7 @@ function render(): void {
     proxyLine: proxyOn
       ? `\n\nTest proxy: ${mdText(scenarioLabel(readSettings(devDir()).scenario))}`
       : '',
+    misconfigured: days.misconfigured,
     now,
   };
 

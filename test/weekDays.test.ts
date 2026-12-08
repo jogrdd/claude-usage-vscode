@@ -21,6 +21,7 @@ const cal = (weights: number[], timeZone = PARIS): WeekCalendar => ({
   weights,
   hours: DAYS.map(() => WHOLE_DAY),
   timeZone,
+  misconfigured: false,
 });
 const at = (iso: string) => Date.parse(iso);
 /** Rounded to two decimals, as the examples give them. */
@@ -332,6 +333,7 @@ describe('weekCalendar', () => {
   it('gives every day the whole day when no day has hours', () => {
     const c = weekCalendar(undefined, { 'Other days': '' }, PARIS);
     assert.deepEqual(c.hours, WHOLE_WEEK);
+    assert.equal(c.misconfigured, true);
     assert.deepEqual(
       weightWindow(REF_RESET, WEEK, c, at('2026-12-09T15:00+01:00')),
       weightWindow(REF_RESET, WEEK, cal(EVEN), at('2026-12-09T15:00+01:00')),
@@ -340,7 +342,10 @@ describe('weekCalendar', () => {
 
   it('weighs every day 1 when every day weighs 0, keeping the hours', () => {
     const c = weekCalendar(byDay([0, 0, 0, 0, 0, 0, 0]), REFERENCE_HOURS, PARIS);
-    assert.deepEqual(c, weekCalendar(undefined, REFERENCE_HOURS, PARIS));
+    assert.deepEqual(c, {
+      ...weekCalendar(undefined, REFERENCE_HOURS, PARIS),
+      misconfigured: true,
+    });
   });
 
   it('weighs every day 1 with the whole day when no day has both a weight and hours', () => {
@@ -351,6 +356,21 @@ describe('weekCalendar', () => {
     );
     assert.deepEqual(c.weights, EVEN);
     assert.deepEqual(c.hours, WHOLE_WEEK);
+    assert.equal(c.misconfigured, true);
+  });
+
+  it('is not misconfigured with the default settings, unset settings or the reference hours', () => {
+    const defaults = [
+      declared('claudeUsage.dayWeights').default,
+      declared('claudeUsage.dayHours').default,
+    ];
+    assert.equal(weekCalendar(defaults[0], defaults[1], PARIS).misconfigured, false);
+    assert.equal(weekCalendar(undefined, undefined, PARIS).misconfigured, false);
+    assert.equal(weekCalendar(defaults[0], {}, PARIS).misconfigured, false);
+    assert.equal(weekCalendar(defaults[0], REFERENCE_HOURS, PARIS).misconfigured, false);
+    // A day without hours or without weight is not a fallback while another day has both.
+    const weekdays = byDay([1, 1, 1, 1, 1, 0, 0]);
+    assert.equal(weekCalendar(weekdays, REFERENCE_HOURS, PARIS).misconfigured, false);
   });
 
   it('weighs the window as whole days with the default hours, with none or an empty object', () => {
