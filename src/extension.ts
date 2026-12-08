@@ -490,6 +490,12 @@ function viewPage(webview: vscode.Webview): string {
   .days i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
   /* A gap between two blocks of work hours of a day: shorter and fainter than a day boundary. */
   .days i.gap { top: 3px; bottom: 3px; opacity: .45; }
+  /* The time outside the work hours: thin stripes of the view's background, over the fill and the
+     track, cut to the track's rounded ends. */
+  .off-hours { position: absolute; inset: 0; border-radius: 3px; overflow: hidden; pointer-events: none; }
+  /* One diagonal per 4 px tile, the tiles anchored to the window: every stripe falls on the pixels
+     the same way, and the parts of one bar share the stripes. */
+  .off-hours i { position: absolute; top: 0; bottom: 0; opacity: .5; background: linear-gradient(-45deg, var(--bg) .5px, transparent .5px calc(50% - .5px), var(--bg) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px) calc(100% - .5px), var(--bg) calc(100% - .5px)) 0 0 / 4px 4px fixed; }
   .labels span { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; container: day / inline-size; }
   .labels b { font-weight: normal; font-size: 9px; line-height: 1; opacity: .6; }
   .off-fill b { color: var(--vscode-foreground); }

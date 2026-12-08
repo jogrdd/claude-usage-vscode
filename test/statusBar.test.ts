@@ -20,6 +20,7 @@ const session: WindowState = {
   remain: 0,
   level: 'bad',
   days: null,
+  offHours: [],
   fetch: { at: Date.parse('2026-12-07T10:00:10Z'), unconfirmed: false },
   resetPassed: true,
 };
@@ -34,6 +35,7 @@ const weekly: WindowState = {
   remain: 354240,
   level: 'under',
   days: null,
+  offHours: [],
   fetch: { at: NOW - 10_000, unconfirmed: true },
   resetPassed: false,
 };

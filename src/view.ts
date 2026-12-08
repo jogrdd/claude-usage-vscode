@@ -98,13 +98,21 @@ function days({ days, used }: WindowState, labels: boolean): string {
   return h + layer('off-fill', `0 0 0 ${pct(fill)}`) + layer('on-fill', `0 ${pct(100 - fill)} 0 0`);
 }
 
+/** The parts of a window's bar outside the work hours, hatched over the fill and the track. */
+function offHours({ offHours }: WindowState): string {
+  if (!offHours.length) return '';
+  const spans = offHours.map((s) => `<i style="left:${pct(s.start)};width:${pct(s.width)}"></i>`);
+  return `<div class="off-hours">${spans.join('')}</div>`;
+}
+
 /**
- * A track with the usage fill (empty without usage), the window's days when it has them and,
- * when the elapsed time is known, its line.
+ * A track with the usage fill (empty without usage), the window's time outside the work hours
+ * hatched, its days when it has them and, when the elapsed time is known, its line.
  */
 function bar(st: WindowState, labels: boolean): string {
   return (
     `<div class="track"><div class="fill ${st.level}" style="width:${st.used ?? 0}%"></div>` +
+    offHours(st) +
     days(st, labels) +
     (st.time == null ? '' : `<div class="mark" style="left:${st.time}%"></div>`) +
     '</div>'

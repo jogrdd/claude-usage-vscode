@@ -17,6 +17,7 @@ const session: WindowState = {
   remain: 2 * 3600 + 13 * 60 + 20,
   level: 'warn',
   days: null,
+  offHours: [],
   fetch: FETCH,
   resetPassed: false,
 };
@@ -30,6 +31,7 @@ const weekly: WindowState = {
   remain: 354240,
   level: 'under',
   days: null,
+  offHours: [],
   fetch: FETCH,
   resetPassed: false,
 };
@@ -516,5 +518,44 @@ describe('day segments of the weekly bar', () => {
       assert.ok(!html.includes('class="days"'));
       assert.ok(!html.includes('class="labels'));
     }
+  });
+});
+
+describe('session time outside the work hours', () => {
+  // A session from 16:00 to 21:00 with work hours until 18:00: its last 3 hours are outside them.
+  const outside = { ...session, offHours: [{ start: 40, width: 60 }] };
+  const hatch = '<div class="off-hours"><i style="left:40%;width:60%"></i></div>';
+
+  it('hatches it over the fill and under the elapsed line, in both designs', () => {
+    const fill = '<div class="fill warn" style="width:62.4%"></div>';
+    const mark = '<div class="mark" style="left:40.2%"></div>';
+    for (const design of ['detailed', 'compact'] as const)
+      assert.ok(
+        viewHtml(msg({ design, states: [outside, weekly] }), localTime).includes(
+          `<div class="track">${fill}${hatch}${mark}</div>`,
+        ),
+        design,
+      );
+  });
+
+  it('hatches each part apart, cut to a thousandth of a percent', () => {
+    const parts = {
+      ...session,
+      offHours: [
+        { start: 0, width: 100 / 3 },
+        { start: 80, width: 20 },
+      ],
+    };
+    assert.ok(
+      viewHtml(msg({ states: [parts, null] }), localTime).includes(
+        '<div class="off-hours"><i style="left:0%;width:33.333%"></i>' +
+          '<i style="left:80%;width:20%"></i></div>',
+      ),
+    );
+  });
+
+  it('hatches nothing when the whole window is inside the work hours', () => {
+    for (const design of ['detailed', 'compact'] as const)
+      assert.ok(!viewHtml(msg({ design }), localTime).includes('off-hours'), design);
   });
 });

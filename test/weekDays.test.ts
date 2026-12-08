@@ -6,6 +6,7 @@ import {
   daysTimeZone,
   effectiveWeights,
   isTimeZone,
+  outsideHours,
   weekCalendar,
   weightWindow,
 } from '../src/weekDays.ts';
@@ -507,5 +508,53 @@ describe('weightWindow with work hours', () => {
         DAYS.map(() => 14.29),
       );
     });
+  });
+});
+
+describe('outsideHours', () => {
+  const HOUR = 3600_000;
+  /** The spans, rounded, of the 5-hour window starting at `start`, with the `hours` setting. */
+  const spans = (start: string, hours: unknown, weights?: unknown) =>
+    outsideHours(at(start), at(start) + 5 * HOUR, weekCalendar(weights, hours, PARIS)).map(
+      ({ start, width }) => [r2(start), r2(width)],
+    );
+  const OFFICE = { 'Other days': '08:00-18:00' };
+
+  it('gives the part of the window after the work hours', () => {
+    assert.deepEqual(spans('2026-12-08T16:00+01:00', OFFICE), [[40, 60]]);
+  });
+
+  it('gives the parts before and after the work hours, and between blocks', () => {
+    assert.deepEqual(
+      spans('2026-12-08T07:00+01:00', { 'Other days': '08:00-09:00, 10:00-11:00' }),
+      [
+        [0, 20],
+        [40, 20],
+        [80, 20],
+      ],
+    );
+  });
+
+  it('gives one span across midnight', () => {
+    assert.deepEqual(spans('2026-12-08T22:00+01:00', OFFICE), [[0, 100]]);
+    // Hours until midnight then from midnight, without a gap: only the last hour is outside them.
+    const evening = { 'Other days': '00:00-01:00, 20:00-24:00' };
+    assert.deepEqual(spans('2026-12-08T21:00+01:00', evening), [[80, 20]]);
+  });
+
+  it('follows the hours of each day, whatever their weight', () => {
+    // Friday weighs 0, yet its hours still leave out the time after 18:00.
+    const hours = OFFICE;
+    assert.deepEqual(spans('2026-12-11T16:00+01:00', hours, byDay([1, 1, 1, 1, 0, 1, 1])), [
+      [40, 60],
+    ]);
+  });
+
+  it('gives nothing with the default hours or when the fallbacks give every day whole', () => {
+    assert.deepEqual(spans('2026-12-08T16:00+01:00', declared('claudeUsage.dayHours').default), []);
+    assert.deepEqual(spans('2026-12-08T16:00+01:00', undefined), []);
+    // No day has both a weight and hours: every day whole.
+    const weekend = { ...OFFICE, Saturday: '', Sunday: '' };
+    assert.deepEqual(spans('2026-12-08T16:00+01:00', weekend, byDay([0, 0, 0, 0, 0, 1, 1])), []);
   });
 });

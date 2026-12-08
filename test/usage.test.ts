@@ -152,6 +152,30 @@ describe('windowState', () => {
     assert.equal(state(weekCalendar(undefined, undefined, 'Europe/Paris'))?.level, 'bad');
   });
 
+  it('gives the 5-hour window its time outside the work hours, leaving its numbers as they are', () => {
+    const office = weekCalendar(undefined, { 'Other days': '08:00-18:00' }, 'Europe/Paris');
+    const whole = weekCalendar(undefined, undefined, 'Europe/Paris');
+    const now = Date.parse('2026-12-08T17:00+01:00');
+    // A session from 16:00 to 21:00: 18:00 to 21:00 is outside the hours.
+    const data = { five_hour: { utilization: 50, resets_at: '2026-12-08T21:00+01:00' } };
+    const state = (calendar: WeekCalendar, d: UsageData = data) =>
+      windowState(FIVE_HOUR, d, null, false, DEFAULT_THRESHOLDS, calendar, now);
+    const st = state(office);
+    assert.deepEqual(
+      st?.offHours.map(({ start, width }) => [Math.round(start), Math.round(width)]),
+      [[40, 60]],
+    );
+    assert.deepEqual({ ...st, offHours: [] }, state(whole));
+    assert.deepEqual(state(whole)?.offHours, []);
+    const unstarted = state(office, { five_hour: { utilization: 0, resets_at: null } });
+    assert.deepEqual(unstarted?.offHours, []);
+    const week = { seven_day: { utilization: 50, resets_at: '2026-12-14T00:00+01:00' } };
+    assert.deepEqual(
+      windowState(SEVEN_DAY, week, null, false, DEFAULT_THRESHOLDS, office, now)?.offHours,
+      [],
+    );
+  });
+
   it('gives the weekly window its day segments', () => {
     const data = { seven_day: { utilization: 10, resets_at: '2026-12-10T00:00+01:00' } };
     const st = windowState(SEVEN_DAY, data, null, false, undefined, WEEKEND_HALF, NOW);
@@ -218,6 +242,7 @@ describe('windowState', () => {
       remain: null,
       level: 'under',
       days: null,
+      offHours: [],
       fetch: null,
       resetPassed: true,
     });
@@ -326,6 +351,7 @@ describe('shownStates', () => {
     remain,
     level: 'under',
     days: null,
+    offHours: [],
     fetch: null,
     resetPassed: false,
   });

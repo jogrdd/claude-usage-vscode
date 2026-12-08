@@ -32,15 +32,19 @@ export interface WeekCalendar {
   misconfigured: boolean;
 }
 
-/** One day of a window, as the view draws it on the window's bar. */
-export interface DaySegment {
+/** One day of a window, as the view draws it on the window's bar: its share of the bar. */
+export interface DaySegment extends BarSpan {
   label: (typeof LABELS)[number];
-  /** Where the day starts on the bar, in % of its length. */
-  start: number;
-  /** The day's share of the bar, in %. */
-  width: number;
   /** Where the gaps between two blocks of work hours of the day are on the bar, in %. */
   gaps: number[];
+}
+
+/** A part of a window's bar. */
+export interface BarSpan {
+  /** Where it starts on the bar, in % of its length. */
+  start: number;
+  /** Its length, in %. */
+  width: number;
 }
 
 /**
@@ -281,4 +285,30 @@ export function weightWindow(
     at += width;
   }
   return { time: Math.max(0, Math.min(100, (before / total) * 100)), days: segments };
+}
+
+/**
+ * The parts of the window [start, end) (epoch ms) outside the work hours of the calendar, in time
+ * order: one span across midnight when the hours of both days leave it out. The weights play no
+ * part.
+ */
+export function outsideHours(start: number, end: number, calendar: WeekCalendar): BarSpan[] {
+  const spans: BarSpan[] = [];
+  const add = (from: number, to: number) => {
+    if (to > from)
+      spans.push({
+        start: ((from - start) / (end - start)) * 100,
+        width: ((to - from) / (end - start)) * 100,
+      });
+  };
+  let at = start;
+  for (const { pieces } of calendarDays(start, end, calendar))
+    for (const p of pieces) {
+      // A block with no real instants, where the clocks jump, leaves no time out.
+      if (p.to === p.from || p.to <= at || p.from >= end) continue;
+      add(at, p.from);
+      at = Math.max(at, p.to);
+    }
+  add(at, end);
+  return spans;
 }

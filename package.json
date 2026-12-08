@@ -241,7 +241,7 @@
           "default": {
             "Other days": "00:00-24:00"
           },
-          "markdownDescription": "Work hours of each day of the week: the weekly elapsed time grows only during them. Blocks `H[:MM]-H[:MM]` separated by commas, such as `09:00-12:30, 13:30-18:00`, or empty for a day without work. **Other days** applies to every day not listed. The hours follow `#claudeUsage.timeZone#`. Hours and `#claudeUsage.dayWeights#` can be combined, but they are usually used one at a time: together they can be confusing."
+          "markdownDescription": "Work hours of each day of the week: the weekly elapsed time grows only during them. Blocks `H[:MM]-H[:MM]` separated by commas, such as `09:00-12:30, 13:30-18:00`, or empty for a day without work. **Other days** applies to every day not listed. The hours follow `#claudeUsage.timeZone#`. In the Claude Usage view, the time of the 5-hour session outside them is hatched. Hours and `#claudeUsage.dayWeights#` can be combined, but they are usually used one at a time: together they can be confusing."
         },
         "claudeUsage.timeZone": {
           "order": 3,
