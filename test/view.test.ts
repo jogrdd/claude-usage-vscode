@@ -508,8 +508,13 @@ describe('day segments of the weekly bar', () => {
       '<i style="left:18.519%"></i><i style="left:37.037%"></i><i style="left:55.556%"></i>' +
       '<i style="left:74.074%"></i><i style="left:92.593%"></i>' +
       '<i class="gap" style="left:96.296%"></i></div>';
-    assert.ok(detailed(days).includes(`${marks}<div class="labels off-fill"`));
-    assert.ok(compact(days).includes(`${marks}<div class="mark"`));
+    // Over the empty part of the track, from the end of the fill at 20%, a line joins the ticks.
+    const line =
+      '<div class="gaps off-fill" style="clip-path:inset(0 0 0 20%)">' +
+      '<i class="gap" style="left:96.296%"></i></div>';
+    assert.ok(detailed(days).includes(`${marks}${line}<div class="labels off-fill"`));
+    assert.ok(compact(days).includes(`${marks}${line}<div class="mark"`));
+    assert.ok(!detailed(weekEndingWednesday).includes('class="gaps'));
     assert.ok(!detailed(weekEndingWednesday).includes('class="gap"'));
   });
 
@@ -524,9 +529,13 @@ describe('day segments of the weekly bar', () => {
 describe('session time outside the work hours', () => {
   // A session from 16:00 to 21:00 with work hours until 18:00: its last 3 hours are outside them.
   const outside = { ...session, offHours: [{ start: 40, width: 60 }] };
-  const hatch = '<div class="off-hours"><i style="left:40%;width:60%"></i></div>';
+  // Once over the empty part of the track, from the end of the fill at 62.4%, once over the fill.
+  const span = '<i style="left:40%;width:60%"></i>';
+  const hatch =
+    `<div class="off-hours off-fill" style="clip-path:inset(0 0 0 62.4%)">${span}</div>` +
+    `<div class="off-hours on-fill" style="clip-path:inset(0 37.6% 0 0)">${span}</div>`;
 
-  it('hatches it over the fill and under the elapsed line, in both designs', () => {
+  it('hatches it over the empty track and the fill, under the elapsed line, in both designs', () => {
     const fill = '<div class="fill warn" style="width:62.4%"></div>';
     const mark = '<div class="mark" style="left:40.2%"></div>';
     for (const design of ['detailed', 'compact'] as const)
@@ -548,7 +557,8 @@ describe('session time outside the work hours', () => {
     };
     assert.ok(
       viewHtml(msg({ states: [parts, null] }), localTime).includes(
-        '<div class="off-hours"><i style="left:0%;width:33.333%"></i>' +
+        '<div class="off-hours off-fill" style="clip-path:inset(0 0 0 62.4%)">' +
+          '<i style="left:0%;width:33.333%"></i>' +
           '<i style="left:80%;width:20%"></i></div>',
       ),
     );

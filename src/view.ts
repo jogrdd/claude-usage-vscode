@@ -76,34 +76,49 @@ const usedText = ({ used }: WindowState): string => (used == null ? '—' : `${M
 /** A position on a bar, in % of its length, to a thousandth of a percent. */
 const pct = (n: number): string => `${+n.toFixed(3)}%`;
 
+/** `inner` in a layer cut to the empty part of a track whose fill reaches `fill` %. */
+const offFill = (cls: string, inner: string, fill: number): string =>
+  `<div class="${cls} off-fill" style="clip-path:inset(0 0 0 ${pct(fill)})">${inner}</div>`;
+
+/** `inner` in a layer cut to the part of a track under its fill, which reaches `fill` %. */
+const onFill = (cls: string, inner: string, fill: number): string =>
+  `<div class="${cls} on-fill" style="clip-path:inset(0 ${pct(100 - fill)} 0 0)">${inner}</div>`;
+
 /**
  * The day segments of a window over its track: a thin boundary where each day starts, except the
  * first, and two ticks at the track's edges at each gap between two blocks of work hours of a day,
- * which leave its middle clear for the labels. With `labels`, each segment carries its day's label, twice: once for the empty part of
- * the track, once for the part under the fill, each copy clipped to its part, so the page's styles
- * can give each the color that reads over it. A segment too narrow for its label hides it, by the
- * page's styles; every segment keeps its width.
+ * which leave its middle clear for the labels; over the empty part of the track, a fainter line
+ * joins them, to show the gaps still to come. With `labels`, each segment carries its day's label,
+ * twice: once for the empty part of the track, once for the part under the fill, each copy clipped
+ * to its part, so the page's styles can give each the color that reads over it. A segment too
+ * narrow for its label hides it, by the page's styles; every segment keeps its width.
  */
 function days({ days, used }: WindowState, labels: boolean): string {
   if (!days) return '';
   const fill = used ?? 0;
   const bounds = days.slice(1).map((d) => `<i style="left:${pct(d.start)}"></i>`);
   const gaps = days.flatMap((d) => d.gaps.map((g) => `<i class="gap" style="left:${pct(g)}"></i>`));
-  const h = `<div class="days">${bounds.join('')}${gaps.join('')}</div>`;
+  let h = `<div class="days">${bounds.join('')}${gaps.join('')}</div>`;
+  if (gaps.length) h += offFill('gaps', gaps.join(''), fill);
   if (!labels) return h;
   const spans = days
     .map((d) => `<span style="left:${pct(d.start)};width:${pct(d.width)}"><b>${d.label}</b></span>`)
     .join('');
-  const layer = (part: string, clip: string) =>
-    `<div class="labels ${part}" style="clip-path:inset(${clip})">${spans}</div>`;
-  return h + layer('off-fill', `0 0 0 ${pct(fill)}`) + layer('on-fill', `0 ${pct(100 - fill)} 0 0`);
+  return h + offFill('labels', spans, fill) + onFill('labels', spans, fill);
 }
 
-/** The parts of a window's bar outside the work hours, hatched over the fill and the track. */
-function offHours({ offHours }: WindowState): string {
+/**
+ * The parts of a window's bar outside the work hours, hatched twice: over the empty part of the
+ * track and over the fill, each copy clipped to its part, so the page's styles can give each the
+ * stripes that read over it.
+ */
+function offHours({ offHours, used }: WindowState): string {
   if (!offHours.length) return '';
-  const spans = offHours.map((s) => `<i style="left:${pct(s.start)};width:${pct(s.width)}"></i>`);
-  return `<div class="off-hours">${spans.join('')}</div>`;
+  const fill = used ?? 0;
+  const spans = offHours
+    .map((s) => `<i style="left:${pct(s.start)};width:${pct(s.width)}"></i>`)
+    .join('');
+  return offFill('off-hours', spans, fill) + onFill('off-hours', spans, fill);
 }
 
 /**
