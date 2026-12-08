@@ -74,8 +74,8 @@ export interface WindowState extends WindowDef {
   /** The days of a window `byDay` on its bar; null for another window or an unknown reset time. */
   days: DaySegment[] | null;
   /**
-   * The parts of the bar of a window not `byDay` outside the work hours; empty for a window
-   * `byDay` or an unknown reset time.
+   * The parts of the bar of a window not `byDay` that do not count, outside the work hours or on a
+   * day that weighs 0; empty for a window `byDay` or an unknown reset time.
    */
   offHours: BarSpan[];
   /** When its usage was read; null if never, or in the preview. */

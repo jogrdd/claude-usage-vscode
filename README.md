@@ -24,15 +24,13 @@ in settings.json. In the Claude Usage view, the weekly bar is split into its day
 week, so you see which day the elapsed-time line is in.
 
 To count only your work hours, give each day its hours in `dayHours`, as blocks such as `09:00-12:30, 13:30-18:00`: the
-weekly elapsed time then grows only inside them and stands still in between. A typical setup is `Other days` at
-`09:00-18:00`, with `Saturday` and `Sunday` empty (`""`) for no work; `Other days` applies to every day not listed. In
-the Claude Usage view, the weekly bar marks the gaps between the blocks of a day, and the 5-hour session bar hatches its
-time outside your hours, so you see how much of the session you can still use today; its numbers stay those of the
-whole 5 hours. Hours and `dayWeights` can be combined, each block then counting its day's weight times its length, but
-they are usually used one at a time: together they can be confusing. When they leave nothing to count, they fall back and
-the weekly tooltip shows ⚠ Day weight/hours misconfiguration: with every weight 0, every day weighs 1; with no day that
-has hours, every day counts from midnight to midnight; with no day that has both a weight and hours, every day weighs 1
-from midnight to midnight.
+weekly elapsed time then grows only inside them and stands still in between. `Other days` applies to every day not
+listed, and a value that is not valid counts as the whole day. The hours give the shape of a day and `dayWeights` how
+much it counts: a day off is a day of weight `0`. A typical setup is `Other days` at `09:00-18:00`, with `Saturday` and
+`Sunday` at `0` in `dayWeights`. In the Claude Usage view, the weekly bar marks the gaps between the blocks of a day, and
+the 5-hour session bar hatches its time that does not count, outside your hours or on a day off, so you see how much of
+the session you can still use today; its numbers stay those of the whole 5 hours. Hours can be combined with weights
+other than `0` and `1`, each block then counting its day's weight times its length, but together they can be confusing.
 
 To see the colors your thresholds give, click **Preview the colors** under the threshold settings, or run
 **Claude Usage: Preview colors**. Both bars run through a whole window with fake usage in one minute, then show your

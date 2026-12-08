@@ -40,18 +40,12 @@ function whole() {
   return Array.from({ length: 7 }, () => WHOLE_DAY);
 }
 /** Every day weighs the same: the weekly elapsed time grows evenly. */
-const CAL: WeekCalendar = {
-  weights: [1, 1, 1, 1, 1, 1, 1],
-  hours: whole(),
-  timeZone: 'UTC',
-  misconfigured: false,
-};
+const CAL: WeekCalendar = { weights: [1, 1, 1, 1, 1, 1, 1], hours: whole(), timeZone: 'UTC' };
 /** Weight 1, except Saturday and Sunday 0.5, in Paris. */
 const WEEKEND_HALF: WeekCalendar = {
   weights: [1, 1, 1, 1, 1, 0.5, 0.5],
   hours: whole(),
   timeZone: 'Europe/Paris',
-  misconfigured: false,
 };
 
 describe('windowState', () => {
@@ -139,14 +133,14 @@ describe('windowState', () => {
   });
 
   it('weighs the weekly elapsed time by the work hours of each day, and the level follows it', () => {
-    // Workdays 08:00–18:00, Saturday 10:00–12:00 and 15:00–17:00, no Sunday: on Friday at 12:00,
-    // 44 of 54 hours have elapsed, against 4.5 of 7 days.
-    const hours = { 'Other days': '08:00-18:00', Saturday: '10:00-12:00, 15:00-17:00', Sunday: '' };
+    // Workdays 08:00–18:00, Saturday 10:00–12:00 and 15:00–17:00, Sunday weighs 0: on Friday at
+    // 12:00, 44 of 54 hours have elapsed, against 4.5 of 7 days.
+    const hours = { 'Other days': '08:00-18:00', Saturday: '10:00-12:00, 15:00-17:00' };
     const data = { seven_day: { utilization: 85, resets_at: '2026-12-14T00:00+01:00' } };
     const now = Date.parse('2026-12-11T12:00+01:00');
     const state = (calendar: WeekCalendar) =>
       windowState(SEVEN_DAY, data, null, false, DEFAULT_THRESHOLDS, calendar, now);
-    const worked = state(weekCalendar(undefined, hours, 'Europe/Paris'));
+    const worked = state(weekCalendar({ Sunday: 0 }, hours, 'Europe/Paris'));
     assert.equal(Math.round((worked?.time ?? -1) * 100) / 100, 81.48);
     assert.equal(worked?.level, 'warn');
     assert.equal(state(weekCalendar(undefined, undefined, 'Europe/Paris'))?.level, 'bad');

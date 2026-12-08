@@ -7,7 +7,7 @@ import { DAYS } from '../src/weekDays.ts';
 
 const DAY_HOURS_MESSAGE =
   'Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as ' +
-  '09:00-12:30, 13:30-18:00. Empty for no work hours.';
+  '09:00-12:30, 13:30-18:00.';
 
 /** The keys of the setting, as package.json declares them. */
 type DayKeys = Record<string, { pattern?: string; patternErrorMessage?: string }>;

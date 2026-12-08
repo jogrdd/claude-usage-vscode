@@ -19,17 +19,15 @@ const LABELS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
 
 /**
  * What the days of a window are weighted with, every fallback of the settings applied (see
- * weekCalendar): one day at least has both a weight above 0 and work hours.
+ * weekCalendar): every day has work hours, and one day at least weighs more than 0.
  */
 export interface WeekCalendar {
   /** Weight of each day of the week, Monday first. */
   weights: readonly number[];
-  /** Work hours of each day of the week, Monday first: merged blocks, in time order. */
+  /** Work hours of each day of the week, Monday first: merged blocks, in time order, never none. */
   hours: readonly (readonly Block[])[];
   /** Time zone the days start and end in, a name Intl.DateTimeFormat accepts. */
   timeZone: string;
-  /** A fallback replaced the weights or hours of the settings, which give no time to count. */
-  misconfigured: boolean;
 }
 
 /** One day of a window, as the view draws it on the window's bar: its share of the bar. */
@@ -58,7 +56,6 @@ export function effectiveWeights(raw: unknown): number[] {
 }
 
 const EVEN: readonly number[] = DAYS.map(() => 1);
-const WHOLE_WEEK: readonly (readonly Block[])[] = DAYS.map(() => WHOLE_DAY);
 
 /** The value of a key of a setting, if the setting is an object. */
 const entry = (raw: unknown, key: string): unknown =>
@@ -71,43 +68,37 @@ const dayWeights = (raw: unknown): number[] =>
     return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 1;
   });
 
+/** The hours of a value: its blocks if valid, else the whole day. */
+const hoursOf = (value: unknown): readonly Block[] => parseDayHours(value) ?? WHOLE_DAY;
+
 /**
- * The work hours of each day, Monday first: its own value if valid, else the value of
- * `Other days` if valid, else the whole day.
+ * The work hours of each day, Monday first: those of its own key, or of `Other days` for a day
+ * without one. A key's invalid value gives the whole day, never another key's hours.
  */
 const dayHours = (raw: unknown): (readonly Block[])[] => {
-  const other = parseDayHours(entry(raw, OTHER_DAYS)) ?? WHOLE_DAY;
-  return DAYS.map((day) => parseDayHours(entry(raw, day)) ?? other);
+  const other = hoursOf(entry(raw, OTHER_DAYS));
+  return DAYS.map((day) => {
+    const own = entry(raw, day);
+    // Settings JSON cannot hold `undefined`: only a day without a key reads it.
+    return own === undefined ? other : hoursOf(own);
+  });
 };
 
 /**
  * The calendar of the settings `claudeUsage.dayWeights` (`rawWeights`) and
- * `claudeUsage.dayHours` (`rawHours`), in `timeZone`. When every day weighs 0, every day weighs 1;
- * when no day has work hours, every day has the whole day; when still no day has both, every day
- * weighs 1 with the whole day. Any of these fallbacks marks the calendar misconfigured.
+ * `claudeUsage.dayHours` (`rawHours`), in `timeZone`. When every day weighs 0, every day weighs 1.
  */
 export function weekCalendar(
   rawWeights: unknown,
   rawHours: unknown,
   timeZone: string,
 ): WeekCalendar {
-  let weights: readonly number[] = dayWeights(rawWeights);
-  let hours: readonly (readonly Block[])[] = dayHours(rawHours);
-  let misconfigured = false;
-  if (!weights.some((w) => w > 0)) {
-    weights = EVEN;
-    misconfigured = true;
-  }
-  if (hours.every((blocks) => blocks.length === 0)) {
-    hours = WHOLE_WEEK;
-    misconfigured = true;
-  }
-  if (!weights.some((w, day) => w > 0 && hours[day].length > 0)) {
-    weights = EVEN;
-    hours = WHOLE_WEEK;
-    misconfigured = true;
-  }
-  return { weights, hours, timeZone, misconfigured };
+  const weights = dayWeights(rawWeights);
+  return {
+    weights: weights.some((w) => w > 0) ? weights : EVEN,
+    hours: dayHours(rawHours),
+    timeZone,
+  };
 }
 
 const DAY_MS = 86_400_000;
@@ -269,7 +260,9 @@ export function weightWindow(
     );
   };
   const sum = (pieces: Piece[], t: number) => pieces.reduce((s, p) => s + share(p, t), 0);
-  // The calendar has a day with both a weight and hours, and a weekly window holds every day.
+  // Every day of the calendar has hours and one weighs more than 0, but a window that loses an
+  // hour to the end of summer time misses the hour after the reset's: with all the hours of the
+  // week in it, the total is 0 and the elapsed time NaN, a limit accepted as too contrived.
   const total = days.reduce((s, d) => s + sum(d.pieces, reset), 0);
   const before = days.reduce((s, d) => s + sum(d.pieces, now), 0);
   const segments: DaySegment[] = [];
@@ -288,9 +281,9 @@ export function weightWindow(
 }
 
 /**
- * The parts of the window [start, end) (epoch ms) outside the work hours of the calendar, in time
- * order: one span across midnight when the hours of both days leave it out. The weights play no
- * part.
+ * The parts of the window [start, end) (epoch ms) that do not count: outside the work hours of
+ * the calendar, or on a day that weighs 0, in time order; one span across midnight when both
+ * days leave it out. Other weights play no part.
  */
 export function outsideHours(start: number, end: number, calendar: WeekCalendar): BarSpan[] {
   const spans: BarSpan[] = [];
@@ -302,13 +295,15 @@ export function outsideHours(start: number, end: number, calendar: WeekCalendar)
       });
   };
   let at = start;
-  for (const { pieces } of calendarDays(start, end, calendar))
+  for (const { weekday, pieces } of calendarDays(start, end, calendar)) {
+    if (calendar.weights[weekday] === 0) continue;
     for (const p of pieces) {
       // A block with no real instants, where the clocks jump, leaves no time out.
       if (p.to === p.from || p.to <= at || p.from >= end) continue;
       add(at, p.from);
       at = Math.max(at, p.to);
     }
+  }
   add(at, end);
   return spans;
 }

@@ -24,13 +24,8 @@ export interface ItemContext {
   beaker: boolean;
   /** Markdown appended to the tooltip: the test proxy's scenario, or empty. */
   proxyLine: string;
-  /** The day weights and hours of the settings fell back (see WeekCalendar). */
-  misconfigured: boolean;
   now: number;
 }
-
-/** Shown in the weekly item's tooltip while the day weights and hours fall back. */
-export const MISCONFIGURED_TEXT = 'Day weight/hours misconfiguration';
 
 /** The text of a window's status bar item and its tooltip, as Markdown. */
 export function statusItem(st: WindowState, ctx: ItemContext): { text: string; tooltip: string } {
@@ -45,10 +40,9 @@ export function statusItem(st: WindowState, ctx: ItemContext): { text: string; t
   const tooltip =
     `**Claude ${st.label === '5h' ? '5-hour session' : 'weekly'} limit**\n\n` +
     `- Usage: **${st.used == null ? '—' : `${st.used.toFixed(1)}%`}**\n` +
-    `- Elapsed time: **${t}**${st.resetPassed ? '' : ` (resets in ${fmtRemain(st.remain)})`}\n` +
-    `- Pace: ${pace}\n\n` +
-    (st.byDay && ctx.misconfigured ? `⚠ ${mdText(MISCONFIGURED_TEXT)}\n\n` : '') +
-    (st.resetPassed ? `⚠ ${mdText(RESET_PASSED_TEXT)}\n\n` : '') +
+    (st.resetPassed
+      ? `- Elapsed time: **${t}**\n- Pace: ${pace}\n\n⚠ ${mdText(RESET_PASSED_TEXT)}\n\n`
+      : `- Elapsed time: **${t}** (resets in ${fmtRemain(st.remain)})\n- Pace: ${pace}\n\n`) +
     `_${source[0].toUpperCase()}${source.slice(1)} · click to ${ctx.click}_` +
     (ctx.error ? `\n\n⚠ ${mdText(ctx.error)} · ${SHOW_ERROR_LINK}` : '') +
     ctx.proxyLine;

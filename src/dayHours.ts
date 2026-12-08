@@ -41,18 +41,18 @@ const START = `(?:${hours(0, 23)})${MINUTES}`;
 const END = `(?:${START}|24(?::00)?)`;
 
 /**
- * A whole value: spaces only, or blocks separated by commas, each block written once in the
+ * A whole value: one block or more separated by commas, each block written once in the
  * expression. The lookahead after a comma keeps a trailing comma out.
  */
-const list = (block: string): string => `^(?: *|(?:${block}(?: *, *(?=\\d)|$))+)$`;
+const list = (block: string): string => `^(?:${block}(?: *, *(?=\\d)|$))+$`;
 
 const FORMAT = new RegExp(list(`${START} *- *${END}`));
 const TIME = /(\d+)(?::(\d+))?/g;
 
 /**
- * The blocks of a value, merged and sorted (no blocks for a value with spaces only), or null when
- * the value is not a string of blocks `H[:MM]-H[:MM]` separated by commas. A block that ends
- * before it starts ends at 24:00; one that ends when it starts is empty.
+ * The blocks of a valid value, merged and sorted, never none; null when the value is not a string
+ * of blocks `H[:MM]-H[:MM]` separated by commas, or gives no time. A block that ends before it
+ * starts ends at 24:00; one that ends when it starts is empty.
  */
 export function parseDayHours(value: unknown): Block[] | null {
   if (typeof value !== 'string' || !FORMAT.test(value)) return null;
@@ -70,7 +70,7 @@ export function parseDayHours(value: unknown): Block[] | null {
     if (last && b.from <= last.to) last.to = Math.max(last.to, b.to);
     else merged.push({ ...b });
   }
-  return merged;
+  return merged.length ? merged : null;
 }
 
 /**

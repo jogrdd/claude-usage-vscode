@@ -30,10 +30,10 @@ describe('parseDayHours', () => {
     assert.deepEqual(parseDayHours('08:40-08:10'), blocks('8:40-24:00'));
   });
 
-  it('gives no hours for a block that ends when it starts, or for no blocks', () => {
-    assert.deepEqual(parseDayHours('08:00-08:00'), []);
-    assert.deepEqual(parseDayHours(''), []);
-    assert.deepEqual(parseDayHours('  '), []);
+  it('rejects a value whose blocks all end when they start', () => {
+    assert.equal(parseDayHours('08:00-08:00'), null);
+    assert.equal(parseDayHours('8-8, 12:30-12:30'), null);
+    assert.deepEqual(parseDayHours('8-8, 9-10'), blocks('9:00-10:00'));
   });
 
   it('merges overlapping or touching blocks, in any order', () => {
@@ -44,6 +44,8 @@ describe('parseDayHours', () => {
 
   it('rejects a value that is not a list of blocks', () => {
     for (const v of [
+      '',
+      '  ',
       '08:00-18:00,',
       '24:00-25:00',
       '08:60-09:00',
@@ -68,7 +70,9 @@ describe('parseDayHours', () => {
 const TIMES = Array.from({ length: 25 }, (_, hour) => {
   const hs = hour < 10 ? [`${hour}`, `0${hour}`] : [`${hour}`];
   const minutes = hour === 24 ? ['', ':00'] : ['', ':00', ':01', ':30', ':59'];
-  return hs.flatMap((h) => minutes.map((min) => ({ text: h + min, hour })));
+  return hs.flatMap((h) =>
+    minutes.map((min) => ({ text: h + min, hour, minute: hour * 60 + Number(min.slice(1)) })),
+  );
 }).flat();
 
 /** An object setting, as package.json declares it. */
@@ -90,19 +94,31 @@ describe('dayHoursPattern', () => {
         const valid = start.hour < 24 && end.hour >= start.hour;
         for (const value of [block, `${block}, 22-23`, `0-1 ,${block}`, `0 - 1,${block} , 23-24`])
           assert.equal(pattern.test(value), valid, value);
-        // The parser takes every well-formed block, whatever the order of its hours.
-        assert.equal(parseDayHours(block) !== null, start.hour < 24, block);
+        // The parser takes every well-formed block that gives some time, whatever the order of
+        // its hours.
+        const parsed = start.hour < 24 && end.minute !== start.minute;
+        assert.equal(parseDayHours(block) !== null, parsed, block);
         pairs++;
       }
     assert.equal(pairs, TIMES.length ** 2);
   });
 
-  it('accepts a block inverted within one hour, and no hours at all', () => {
-    for (const v of ['08:40-08:10', '', '   ', '8 - 18 , 19 - 24']) assert.ok(pattern.test(v), v);
+  it('accepts a block inverted within one hour, or one that ends when it starts', () => {
+    for (const v of ['08:40-08:10', '08:00-08:00', '8 - 18 , 19 - 24'])
+      assert.ok(pattern.test(v), v);
   });
 
-  it('rejects what the parser rejects', () => {
-    for (const v of ['08:00-18:00,', '24:00-25:00', '08:60-09:00', ' 8-18', '8-9,,10-11', '8'])
+  it('rejects a value that is not a list of blocks, as the parser does', () => {
+    for (const v of [
+      '',
+      '  ',
+      '08:00-18:00,',
+      '24:00-25:00',
+      '08:60-09:00',
+      ' 8-18',
+      '8-9,,10-11',
+      '8',
+    ])
       assert.ok(!pattern.test(v), v);
   });
 

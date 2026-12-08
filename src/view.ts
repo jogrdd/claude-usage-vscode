@@ -108,7 +108,7 @@ function days({ days, used }: WindowState, labels: boolean): string {
 }
 
 /**
- * The parts of a window's bar outside the work hours, hatched twice: over the empty part of the
+ * The parts of a window's bar that do not count, hatched twice: over the empty part of the
  * track and over the fill, each copy clipped to its part, so the page's styles can give each the
  * stripes that read over it.
  */
@@ -122,7 +122,7 @@ function offHours({ offHours, used }: WindowState): string {
 }
 
 /**
- * A track with the usage fill (empty without usage), the window's time outside the work hours
+ * A track with the usage fill (empty without usage), the window's time that does not count
  * hatched, its days when it has them and, when the elapsed time is known, its line.
  */
 function bar(st: WindowState, labels: boolean): string {

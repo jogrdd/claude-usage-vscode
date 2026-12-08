@@ -424,7 +424,6 @@ function render(): void {
     proxyLine: proxyOn
       ? `\n\nTest proxy: ${mdText(scenarioLabel(readSettings(devDir()).scenario))}`
       : '',
-    misconfigured: days.misconfigured,
     now,
   };
 
@@ -494,7 +493,7 @@ function viewPage(webview: vscode.Webview): string {
   /* Over the empty part of the track, where the gaps to come matter most, a fainter line joins the
      ticks. */
   .gaps i { opacity: .45; }
-  /* The time outside the work hours: thin stripes, cut to the track's rounded ends; of the text's
+  /* The time that does not count: thin stripes, cut to the track's rounded ends; of the text's
      color over the empty part of the track, of the view's background over the fill. */
   .off-hours { position: absolute; inset: 0; border-radius: 3px; overflow: hidden; pointer-events: none; }
   .off-hours.off-fill { --stripe: var(--vscode-foreground); opacity: .8; }
