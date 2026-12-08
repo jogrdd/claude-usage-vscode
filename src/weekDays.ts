@@ -53,8 +53,8 @@ export interface BarSpan {
  * weighs 1.
  */
 export function effectiveWeights(raw: unknown): number[] {
-  const weights = dayWeights(raw);
-  return weights.some((w) => w > 0) ? weights : weights.map(() => 1);
+  // With no hours setting every day is whole, so only the weights' own fallback can apply.
+  return [...weekCalendar(raw, undefined, 'UTC').weights];
 }
 
 const EVEN: readonly number[] = DAYS.map(() => 1);
