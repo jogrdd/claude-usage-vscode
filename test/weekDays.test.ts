@@ -1,15 +1,27 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DAYS, daysTimeZone, effectiveWeights, isTimeZone, weightWindow } from '../src/weekDays.ts';
+import {
+  DAYS,
+  daysTimeZone,
+  effectiveWeights,
+  isTimeZone,
+  weekCalendar,
+  weightWindow,
+} from '../src/weekDays.ts';
 import type { WeekCalendar } from '../src/weekDays.ts';
+import { WHOLE_DAY } from '../src/dayHours.ts';
 
 const WEEK = 7 * 86400;
 const PARIS = 'Europe/Paris';
 /** Weight 1, except Saturday and Sunday 0.5: a total of 6 over a week. */
 const WEEKEND_HALF = [1, 1, 1, 1, 1, 0.5, 0.5];
 const EVEN = [1, 1, 1, 1, 1, 1, 1];
-const cal = (weights: number[], timeZone = PARIS): WeekCalendar => ({ weights, timeZone });
+const cal = (weights: number[], timeZone = PARIS): WeekCalendar => ({
+  weights,
+  hours: DAYS.map(() => WHOLE_DAY),
+  timeZone,
+});
 const at = (iso: string) => Date.parse(iso);
 /** Rounded to two decimals, as the examples give them. */
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -261,5 +273,219 @@ describe('weightWindow', () => {
     assert.equal(utc.length, 8);
     assert.deepEqual(utc[0], ['Th', 0.69]);
     assert.deepEqual(utc[7], ['Th', 15.97]);
+  });
+});
+
+/** Weights by day name, Monday first. */
+const byDay = (values: number[]) => Object.fromEntries(DAYS.map((d, i) => [d, values[i]]));
+/** Every day of the week whole. */
+const WHOLE_WEEK = DAYS.map(() => WHOLE_DAY);
+/** Workdays 08:00–18:00, Saturday 10:00–12:00 and 15:00–17:00, no Sunday: 54 hours a week. */
+const REFERENCE_HOURS = {
+  'Other days': '08:00-18:00',
+  Saturday: '10:00-12:00, 15:00-17:00',
+  Sunday: '',
+};
+/** The weekly window from Monday 7 to Monday 14 December 2026, in Paris. */
+const REF_RESET = at('2026-12-14T00:00+01:00');
+
+describe('weekCalendar', () => {
+  /** The hours of each day of a calendar, as `H:MM-H:MM` strings. */
+  const hoursOf = (c: WeekCalendar) =>
+    c.hours.map((blocks) =>
+      blocks.map((b) => {
+        const t = (x: number) => `${Math.floor(x / 60)}:${String(x % 60).padStart(2, '0')}`;
+        return `${t(b.from)}-${t(b.to)}`;
+      }),
+    );
+
+  it('gives each day its own hours, else those of Other days', () => {
+    const c = weekCalendar(undefined, REFERENCE_HOURS, PARIS);
+    assert.deepEqual(hoursOf(c), [
+      ...Array.from({ length: 5 }, () => ['8:00-18:00']),
+      ['10:00-12:00', '15:00-17:00'],
+      [],
+    ]);
+    assert.deepEqual(c.weights, EVEN);
+    assert.equal(c.timeZone, PARIS);
+  });
+
+  it('takes Other days for a day whose value is missing or invalid', () => {
+    const other = { 'Other days': '9-17' };
+    for (const monday of [undefined, '25:00-26:00', 9, { from: 9 }, '9-17,']) {
+      const c = weekCalendar(undefined, { ...other, Monday: monday }, PARIS);
+      assert.deepEqual(hoursOf(c)[0], ['9:00-17:00'], JSON.stringify(monday));
+    }
+  });
+
+  it('gives the whole day to a day without a valid value of its own or of Other days', () => {
+    for (const other of [undefined, 'x', 8, '24-25'])
+      assert.deepEqual(
+        hoursOf(weekCalendar(undefined, { 'Other days': other, Tuesday: '9-17' }, PARIS))[0],
+        ['0:00-24:00'],
+        JSON.stringify(other),
+      );
+    for (const raw of [undefined, null, {}, 'x', 3])
+      assert.deepEqual(weekCalendar(undefined, raw, PARIS).hours, WHOLE_WEEK, JSON.stringify(raw));
+  });
+
+  it('gives every day the whole day when no day has hours', () => {
+    const c = weekCalendar(undefined, { 'Other days': '' }, PARIS);
+    assert.deepEqual(c.hours, WHOLE_WEEK);
+    assert.deepEqual(
+      weightWindow(REF_RESET, WEEK, c, at('2026-12-09T15:00+01:00')),
+      weightWindow(REF_RESET, WEEK, cal(EVEN), at('2026-12-09T15:00+01:00')),
+    );
+  });
+
+  it('weighs every day 1 when every day weighs 0, keeping the hours', () => {
+    const c = weekCalendar(byDay([0, 0, 0, 0, 0, 0, 0]), REFERENCE_HOURS, PARIS);
+    assert.deepEqual(c, weekCalendar(undefined, REFERENCE_HOURS, PARIS));
+  });
+
+  it('weighs every day 1 with the whole day when no day has both a weight and hours', () => {
+    const c = weekCalendar(
+      byDay([0, 0, 0, 0, 0, 1, 1]),
+      { ...REFERENCE_HOURS, Saturday: '' },
+      PARIS,
+    );
+    assert.deepEqual(c.weights, EVEN);
+    assert.deepEqual(c.hours, WHOLE_WEEK);
+  });
+
+  it('weighs the window as whole days with the default hours, with none or an empty object', () => {
+    const declaredDefault = declared('claudeUsage.dayHours').default;
+    const zones = [PARIS, 'America/New_York', 'America/Havana', 'Australia/Sydney', '+05:30'];
+    // Resets around the changes of summer time of these zones, in 2026.
+    const resets = [
+      '2026-03-08T05:00Z',
+      '2026-03-09T00:00Z',
+      '2026-03-29T00:30Z',
+      '2026-04-05T15:00Z',
+      '2026-04-07T23:00Z',
+      '2026-10-04T13:00Z',
+      '2026-10-25T01:00Z',
+      '2026-10-28T23:00Z',
+      '2026-11-01T04:30Z',
+      '2026-11-05T05:00Z',
+    ].map(at);
+    const raws = [declaredDefault, {}, undefined];
+    for (const zone of zones) {
+      const calendars = raws.map((raw) => weekCalendar(byDay(WEEKEND_HALF), raw, zone));
+      for (const reset of resets)
+        for (let now = reset - WEEK * 1000; now <= reset; now += 25 * 3600_000 + 1) {
+          const expected = weightWindow(reset, WEEK, cal(WEEKEND_HALF, zone), now);
+          for (const c of calendars)
+            assert.deepEqual(
+              weightWindow(reset, WEEK, c, now),
+              expected,
+              `${zone} ${reset} ${now}`,
+            );
+        }
+    }
+  });
+});
+
+describe('weightWindow with work hours', () => {
+  const reference = (weights = EVEN) => weekCalendar(byDay(weights), REFERENCE_HOURS, PARIS);
+  /** Elapsed time, rounded, of the reference window at `now`. */
+  const refElapsed = (now: string, weights = EVEN) =>
+    r2(weightWindow(REF_RESET, WEEK, reference(weights), at(now)).time);
+
+  it('grows only during the work hours, in proportion to their length', () => {
+    assert.equal(refElapsed('2026-12-08T00:00+01:00'), 18.52); // Monday's 10 h of 54
+    assert.equal(refElapsed('2026-12-09T13:00+01:00'), 46.3); // 25 h
+    assert.equal(refElapsed('2026-12-11T12:00+01:00'), 81.48); // 44 h
+    assert.equal(refElapsed('2026-12-11T18:00+01:00'), 92.59); // 50 h
+    assert.equal(refElapsed('2026-12-12T13:00+01:00'), 96.3); // 52 h
+    assert.equal(refElapsed('2026-12-13T12:00+01:00'), 100);
+  });
+
+  it('stands still between the blocks and on a day without hours', () => {
+    assert.equal(refElapsed('2026-12-08T07:00+01:00'), 18.52);
+    assert.equal(refElapsed('2026-12-08T08:00+01:00'), 18.52);
+    assert.equal(refElapsed('2026-12-08T18:00+01:00'), 37.04);
+    assert.equal(refElapsed('2026-12-08T23:59+01:00'), 37.04);
+    assert.equal(refElapsed('2026-12-12T12:00+01:00'), refElapsed('2026-12-12T15:00+01:00'));
+    assert.equal(refElapsed('2026-12-12T17:00+01:00'), 100);
+  });
+
+  it('multiplies the hours of each day by its weight', () => {
+    // Saturday at half weight: 50 h of 52.
+    assert.equal(refElapsed('2026-12-11T18:00+01:00', [1, 1, 1, 1, 1, 0.5, 1]), 96.15);
+  });
+
+  it('gives each day a segment as wide as its share, none without hours, and marks the gaps', () => {
+    const { days } = weightWindow(REF_RESET, WEEK, reference(), REF_RESET);
+    assert.deepEqual(
+      days.map(({ label, width }) => [label, r2(width)]),
+      [
+        ['Mo', 18.52],
+        ['Tu', 18.52],
+        ['We', 18.52],
+        ['Th', 18.52],
+        ['Fr', 18.52],
+        ['Sa', 7.41],
+      ],
+    );
+    // Saturday's gap between 12:00 and 15:00 lies after five workdays and two hours.
+    assert.deepEqual(
+      days.map(({ gaps }) => gaps.map(r2)),
+      [[], [], [], [], [], [96.3]],
+    );
+  });
+
+  it('marks only the gaps between blocks inside the window', () => {
+    // Reset on Saturday at 13:00: the window starts during the Saturday gap of the week before.
+    const reset = at('2026-12-12T13:00+01:00');
+    const { days } = weightWindow(reset, WEEK, reference(), reset);
+    assert.deepEqual(
+      days.map(({ label, gaps }) => [label, gaps.length]),
+      [
+        ['Sa', 0],
+        ['Mo', 0],
+        ['Tu', 0],
+        ['We', 0],
+        ['Th', 0],
+        ['Fr', 0],
+        ['Sa', 0],
+      ],
+    );
+  });
+
+  describe('on a change of summer time, with hours 02:30 to 04:00 every day', () => {
+    const c = weekCalendar(undefined, { 'Other days': '02:30-04:00' }, PARIS);
+    /** Elapsed time, in days of 1.5 h, of the week ending at `reset`, at `now`. */
+    const daysElapsed = (reset: string, now: string) =>
+      Math.round((weightWindow(at(reset), WEEK, c, at(now)).time / 100) * 7 * 1e6) / 1e6;
+
+    it('starts the block when the clocks jump, and counts its 1.5 h in one real hour', () => {
+      // Sunday 28 March 2027, the fourth day of the window: 02:00 becomes 03:00 at 01:00 UTC.
+      const reset = '2027-04-01T00:00+02:00';
+      assert.equal(daysElapsed(reset, '2027-03-28T00:59:59Z'), 3);
+      assert.equal(daysElapsed(reset, '2027-03-28T01:00Z'), 3);
+      assert.equal(daysElapsed(reset, '2027-03-28T01:15Z'), 3.25);
+      assert.equal(daysElapsed(reset, '2027-03-28T01:30Z'), 3.5);
+      assert.equal(daysElapsed(reset, '2027-03-28T02:00Z'), 4);
+      const { days } = weightWindow(at(reset), WEEK, c, at(reset));
+      assert.deepEqual(
+        days.map(({ width }) => r2(width)),
+        DAYS.map(() => 14.29),
+      );
+    });
+
+    it('starts the block at the first 02:30, and counts its 1.5 h in 2.5 real hours', () => {
+      // Sunday 25 October 2026, the fourth day of the window: 03:00 becomes 02:00 at 01:00 UTC.
+      const reset = '2026-10-29T00:00+01:00';
+      assert.equal(daysElapsed(reset, '2026-10-25T00:29:59Z'), 3);
+      assert.equal(daysElapsed(reset, '2026-10-25T00:30Z'), 3);
+      assert.equal(daysElapsed(reset, '2026-10-25T01:45Z'), 3.5);
+      assert.equal(daysElapsed(reset, '2026-10-25T03:00Z'), 4);
+      const { days } = weightWindow(at(reset), WEEK, c, at(reset));
+      assert.deepEqual(
+        days.map(({ width }) => r2(width)),
+        DAYS.map(() => 14.29),
+      );
+    });
   });
 });

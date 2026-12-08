@@ -412,7 +412,7 @@ describe('day segments of the weekly bar', () => {
   const segments = (days: [DaySegment['label'], number][]): DaySegment[] => {
     let start = 0;
     return days.map(([label, width]) => {
-      const d = { label, start, width };
+      const d = { label, start, width, gaps: [] };
       start += width;
       return d;
     });

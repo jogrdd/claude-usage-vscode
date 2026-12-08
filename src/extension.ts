@@ -38,7 +38,7 @@ import { SHOW_ERROR_COMMAND, SHOW_ERROR_LINK, mdText, statusItem } from './statu
 import type { ItemContext } from './statusBar';
 import { viewDesign } from './view';
 import type { ViewMessage } from './view';
-import { daysTimeZone, effectiveWeights, isTimeZone } from './weekDays';
+import { daysTimeZone, isTimeZone, weekCalendar } from './weekDays';
 import type { WeekCalendar } from './weekDays';
 
 /** The Claude Code extension for VS Code, which ships the `claude` binary. */
@@ -275,16 +275,17 @@ function thresholds(): Thresholds {
   };
 }
 
-/** The day weights, in the time zone the settings or the view give. */
+/** The day weights and work hours, in the time zone the settings or the view give. */
 function calendar(): WeekCalendar {
-  return {
-    weights: effectiveWeights(cfg('dayWeights')),
-    timeZone: daysTimeZone(
+  return weekCalendar(
+    cfg('dayWeights'),
+    cfg('dayHours'),
+    daysTimeZone(
       cfg('timeZone'),
       ctx.globalState.get(REPORTED_ZONE_KEY),
       Intl.DateTimeFormat().resolvedOptions().timeZone,
     ),
-  };
+  );
 }
 
 /** Keeps the time zone the view reports, and redraws with it when it changed. */

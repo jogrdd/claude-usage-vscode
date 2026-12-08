@@ -1,5 +1,7 @@
-// Days of the week in a window: their weights and calendar, in a time zone. Pure: no `vscode`
-// import, so it can be unit-tested with plain Node.
+// Days of the week in a window: their weights, work hours and calendar, in a time zone. Pure: no
+// `vscode` import, so it can be unit-tested with plain Node.
+import { OTHER_DAYS, WHOLE_DAY, parseDayHours } from './dayHours.ts';
+import type { Block } from './dayHours.ts';
 
 /** The days of the week, Monday first, as the `claudeUsage.dayWeights` setting names them. */
 export const DAYS = [
@@ -15,10 +17,15 @@ export const DAYS = [
 /** The label of each day of the week, Monday first. */
 const LABELS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
 
-/** What the days of a window are weighted with. */
+/**
+ * What the days of a window are weighted with, every fallback of the settings applied (see
+ * weekCalendar): one day at least has both a weight above 0 and work hours.
+ */
 export interface WeekCalendar {
-  /** Effective weight of each day of the week, Monday first (see effectiveWeights). */
+  /** Weight of each day of the week, Monday first. */
   weights: readonly number[];
+  /** Work hours of each day of the week, Monday first: merged blocks, in time order. */
+  hours: readonly (readonly Block[])[];
   /** Time zone the days start and end in, a name Intl.DateTimeFormat accepts. */
   timeZone: string;
 }
@@ -30,6 +37,8 @@ export interface DaySegment {
   start: number;
   /** The day's share of the bar, in %. */
   width: number;
+  /** Where the gaps between two blocks of work hours of the day are on the bar, in %. */
+  gaps: number[];
 }
 
 /**
@@ -38,14 +47,56 @@ export interface DaySegment {
  * weighs 1.
  */
 export function effectiveWeights(raw: unknown): number[] {
-  const value = (day: string): unknown =>
-    typeof raw === 'object' && raw ? (raw as Record<string, unknown>)[day] : undefined;
-  const weights = DAYS.map((day) => {
-    const v = value(day);
-    return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 1;
-  });
+  const weights = dayWeights(raw);
   return weights.some((w) => w > 0) ? weights : weights.map(() => 1);
 }
+
+const EVEN: readonly number[] = DAYS.map(() => 1);
+const WHOLE_WEEK: readonly (readonly Block[])[] = DAYS.map(() => WHOLE_DAY);
+
+/** The value of a key of a setting, if the setting is an object. */
+const entry = (raw: unknown, key: string): unknown =>
+  typeof raw === 'object' && raw ? (raw as Record<string, unknown>)[key] : undefined;
+
+/** The weight of each day, Monday first: 1 for a value missing, not finite or negative. */
+const dayWeights = (raw: unknown): number[] =>
+  DAYS.map((day) => {
+    const v = entry(raw, day);
+    return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 1;
+  });
+
+/**
+ * The work hours of each day, Monday first: its own value if valid, else the value of
+ * `Other days` if valid, else the whole day.
+ */
+const dayHours = (raw: unknown): (readonly Block[])[] => {
+  const other = parseDayHours(entry(raw, OTHER_DAYS)) ?? WHOLE_DAY;
+  return DAYS.map((day) => parseDayHours(entry(raw, day)) ?? other);
+};
+
+/**
+ * The calendar of the settings `claudeUsage.dayWeights` (`rawWeights`) and
+ * `claudeUsage.dayHours` (`rawHours`), in `timeZone`. When every day weighs 0, every day weighs 1;
+ * when no day has work hours, every day has the whole day; when still no day has both, every day
+ * weighs 1 with the whole day.
+ */
+export function weekCalendar(
+  rawWeights: unknown,
+  rawHours: unknown,
+  timeZone: string,
+): WeekCalendar {
+  let weights: readonly number[] = dayWeights(rawWeights);
+  let hours: readonly (readonly Block[])[] = dayHours(rawHours);
+  if (!weights.some((w) => w > 0)) weights = EVEN;
+  if (hours.every((blocks) => blocks.length === 0)) hours = WHOLE_WEEK;
+  if (!weights.some((w, day) => w > 0 && hours[day].length > 0)) {
+    weights = EVEN;
+    hours = WHOLE_WEEK;
+  }
+  return { weights, hours, timeZone };
+}
+
+const DAY_MS = 86_400_000;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -104,7 +155,7 @@ function wallClock(t: number, timeZone: string): number {
 /** The local date of `t`, as epoch ms of that date's midnight in UTC. */
 const localDate = (t: number, timeZone: string): number => {
   const w = wallClock(t, timeZone);
-  return w - (((w % 86_400_000) + 86_400_000) % 86_400_000);
+  return w - (((w % DAY_MS) + DAY_MS) % DAY_MS);
 };
 
 /** The zone's offset from UTC at `t`, in ms. */
@@ -112,53 +163,64 @@ const offset = (t: number, timeZone: string): number =>
   wallClock(t, timeZone) - Math.floor(t / 1000) * 1000;
 
 /**
- * The first instant of a local date (given as epoch ms of its midnight in UTC): local midnight,
- * or, where clocks jump over midnight, the instant they jump.
+ * The first instant of a wall-clock time, `minute` minutes after the 00:00 of a local date (given
+ * as epoch ms of its midnight in UTC): 1440 is the next date's 00:00. In an hour the clocks skip,
+ * the instant they jump; in an hour they repeat, its first occurrence.
  */
-function dayStart(date: number, timeZone: string): number {
-  const first = date - offset(date, timeZone);
-  const second = date - offset(first, timeZone);
-  if (wallClock(second, timeZone) === date) return second;
-  // Midnight does not exist: the day starts at the jump, between the two guesses.
-  let lo = Math.min(first, second); // still the day before
-  let hi = Math.max(first, second); // already the date
+function localInstant(date: number, minute: number, timeZone: string): number {
+  const target = date + minute * 60_000;
+  // The offsets a day before and after: the two the time can have around a change of clocks.
+  const guesses = [DAY_MS, -DAY_MS].map((d) => target - offset(target + d, timeZone));
+  const found = guesses.filter((t) => wallClock(t, timeZone) === target);
+  if (found.length) return Math.min(...found);
+  // The time does not exist: the clocks jump over it, between the two guesses.
+  let lo = Math.min(...guesses); // still before the time
+  let hi = Math.max(...guesses); // already after it
   while (hi - lo > 1) {
     const mid = Math.floor((lo + hi) / 2);
-    if (localDate(mid, timeZone) < date) lo = mid;
+    if (wallClock(mid, timeZone) < target) lo = mid;
     else hi = mid;
   }
   return hi;
 }
 
-/** A calendar day's part of a window. */
-interface DayPart {
-  /** Day of the week, 0 = Monday. */
-  weekday: number;
-  /** Where the day's part starts and ends, epoch ms, within the window. */
+/** A block of work hours of a calendar day, at real instants. */
+interface Piece {
+  /** Its first instant and the first instant after it, epoch ms; equal where the clocks jump. */
   from: number;
   to: number;
-  /** The day's full length, ms: 23 or 25 hours on a change of summer time. */
-  length: number;
+  /** What it contributes in full: its day's weight times its wall-clock length, in days. */
+  value: number;
 }
 
-/** The calendar days the window [start, end) overlaps, in time order, each cut to the window. */
-function dayParts(start: number, end: number, timeZone: string): DayPart[] {
-  const parts: DayPart[] = [];
-  let date = localDate(start, timeZone);
-  let from = dayStart(date, timeZone);
-  while (from < end) {
-    const next = date + 86_400_000;
-    const to = dayStart(next, timeZone);
-    parts.push({
-      weekday: (new Date(date).getUTCDay() + 6) % 7,
-      from: Math.max(from, start),
-      to: Math.min(to, end),
-      length: to - from,
+/** A calendar day a window overlaps, with all its blocks of work hours, even those outside it. */
+interface CalendarDay {
+  /** Day of the week, 0 = Monday. */
+  weekday: number;
+  pieces: Piece[];
+}
+
+/** The calendar days the window [start, end) overlaps, in time order. */
+function calendarDays(start: number, end: number, calendar: WeekCalendar): CalendarDay[] {
+  const { timeZone } = calendar;
+  const days: CalendarDay[] = [];
+  for (
+    let date = localDate(start, timeZone);
+    localInstant(date, 0, timeZone) < end;
+    date += DAY_MS
+  ) {
+    const weekday = (new Date(date).getUTCDay() + 6) % 7;
+    const weight = calendar.weights[weekday];
+    days.push({
+      weekday,
+      pieces: calendar.hours[weekday].map((b) => ({
+        from: localInstant(date, b.from, timeZone),
+        to: localInstant(date, b.to, timeZone),
+        value: weight * ((b.to - b.from) / 1440),
+      })),
     });
-    date = next;
-    from = to;
   }
-  return parts;
+  return days;
 }
 
 /** How the days weigh a window and the time elapsed in it. */
@@ -170,10 +232,11 @@ export interface WeightedWindow {
 }
 
 /**
- * Weights the window that ends at `reset` (epoch ms) and lasts `seconds`: each calendar day it
- * overlaps contributes its weight times the share of the day inside the window. The elapsed
- * time is the share of all contributions that lies before `now`, so it stands still during a
- * day that weighs 0; with equal weights it is the plain elapsed time.
+ * Weights the window that ends at `reset` (epoch ms) and lasts `seconds`: each block of work hours
+ * contributes its day's weight times its wall-clock length, spread evenly over its real instants.
+ * The elapsed time is the share of all contributions that lies before `now`, so it stands still
+ * between blocks and during a day that weighs 0; with every day whole and of equal weight, it is
+ * the plain elapsed time.
  */
 export function weightWindow(
   reset: number,
@@ -181,18 +244,31 @@ export function weightWindow(
   calendar: WeekCalendar,
   now: number,
 ): WeightedWindow {
-  const parts = dayParts(reset - seconds * 1000, reset, calendar.timeZone);
-  const contribution = (p: DayPart, to = p.to) =>
-    (calendar.weights[p.weekday] * Math.max(0, Math.min(to, p.to) - p.from)) / p.length;
-  // Every day of the week overlaps a 7-day window and one at least weighs more than 0.
-  const total = parts.reduce((sum, p) => sum + contribution(p), 0);
-  const before = parts.reduce((sum, p) => sum + contribution(p, now), 0);
-  const days: DaySegment[] = [];
-  let start = 0;
-  for (const p of parts) {
-    const width = (contribution(p) / total) * 100;
-    if (width > 0) days.push({ label: LABELS[p.weekday], start, width });
-    start += width;
+  const start = reset - seconds * 1000;
+  const days = calendarDays(start, reset, calendar);
+  /** What a piece contributes from the window's start until `t`. */
+  const share = (p: Piece, t: number): number => {
+    const until = Math.min(t, reset);
+    if (p.to === p.from) return p.from >= start && p.from < until ? p.value : 0;
+    return (
+      (p.value * Math.max(0, Math.min(p.to, until) - Math.max(p.from, start))) / (p.to - p.from)
+    );
+  };
+  const sum = (pieces: Piece[], t: number) => pieces.reduce((s, p) => s + share(p, t), 0);
+  // The calendar has a day with both a weight and hours, and a weekly window holds every day.
+  const total = days.reduce((s, d) => s + sum(d.pieces, reset), 0);
+  const before = days.reduce((s, d) => s + sum(d.pieces, now), 0);
+  const segments: DaySegment[] = [];
+  let at = 0;
+  for (const d of days) {
+    const shares = d.pieces.map((p) => share(p, reset)).filter((s) => s > 0);
+    const width = (shares.reduce((s, x) => s + x, 0) / total) * 100;
+    if (width > 0) {
+      let gap = at;
+      const gaps = shares.slice(0, -1).map((s) => (gap += (s / total) * 100));
+      segments.push({ label: LABELS[d.weekday], start: at, width, gaps });
+    }
+    at += width;
   }
-  return { time: Math.max(0, Math.min(100, (before / total) * 100)), days };
+  return { time: Math.max(0, Math.min(100, (before / total) * 100)), days: segments };
 }
