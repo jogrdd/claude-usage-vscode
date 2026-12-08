@@ -489,6 +489,28 @@ describe('day segments of the weekly bar', () => {
     assert.ok(html.includes('<span style="left:99.306%;width:0.694%"><b>Th</b></span></div>'));
   });
 
+  it('marks the gaps between blocks of work hours after the day boundaries, under the labels', () => {
+    // Workdays of 10 hours and a Saturday of two blocks of 2 hours, its gap after 52 of 54 hours.
+    const day = (100 * 10) / 54;
+    const days = segments([
+      ['Mo', day],
+      ['Tu', day],
+      ['We', day],
+      ['Th', day],
+      ['Fr', day],
+      ['Sa', (100 * 4) / 54],
+    ]);
+    days[5].gaps = [(100 * 52) / 54];
+    const marks =
+      '<div class="days">' +
+      '<i style="left:18.519%"></i><i style="left:37.037%"></i><i style="left:55.556%"></i>' +
+      '<i style="left:74.074%"></i><i style="left:92.593%"></i>' +
+      '<i class="gap" style="left:96.296%"></i></div>';
+    assert.ok(detailed(days).includes(`${marks}<div class="labels off-fill"`));
+    assert.ok(compact(days).includes(`${marks}<div class="mark"`));
+    assert.ok(!detailed(weekEndingWednesday).includes('class="gap"'));
+  });
+
   it('draws no days without segments, as for the 5-hour window or an unknown reset time', () => {
     for (const html of [detailed(null), compact(null)]) {
       assert.ok(!html.includes('class="days"'));

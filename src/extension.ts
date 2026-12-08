@@ -488,6 +488,8 @@ function viewPage(webview: vscode.Webview): string {
      when the week resets at 23:59, would cut the corner of the fill. */
   .days { clip-path: inset(0 3px); }
   .days i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
+  /* A gap between two blocks of work hours of a day: shorter and fainter than a day boundary. */
+  .days i.gap { top: 3px; bottom: 3px; opacity: .45; }
   .labels span { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; container: day / inline-size; }
   .labels b { font-weight: normal; font-size: 9px; line-height: 1; opacity: .6; }
   .off-fill b { color: var(--vscode-foreground); }

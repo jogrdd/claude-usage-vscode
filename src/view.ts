@@ -78,7 +78,7 @@ const pct = (n: number): string => `${+n.toFixed(3)}%`;
 
 /**
  * The day segments of a window over its track: a thin boundary where each day starts, except the
- * first. With `labels`, each segment carries its day's label, twice: once for the empty part of
+ * first, and a fainter mark at each gap between two blocks of work hours of a day. With `labels`, each segment carries its day's label, twice: once for the empty part of
  * the track, once for the part under the fill, each copy clipped to its part, so the page's styles
  * can give each the color that reads over it. A segment too narrow for its label hides it, by the
  * page's styles; every segment keeps its width.
@@ -87,7 +87,8 @@ function days({ days, used }: WindowState, labels: boolean): string {
   if (!days) return '';
   const fill = used ?? 0;
   const bounds = days.slice(1).map((d) => `<i style="left:${pct(d.start)}"></i>`);
-  const h = `<div class="days">${bounds.join('')}</div>`;
+  const gaps = days.flatMap((d) => d.gaps.map((g) => `<i class="gap" style="left:${pct(g)}"></i>`));
+  const h = `<div class="days">${bounds.join('')}${gaps.join('')}</div>`;
   if (!labels) return h;
   const spans = days
     .map((d) => `<span style="left:${pct(d.start)};width:${pct(d.width)}"><b>${d.label}</b></span>`)
