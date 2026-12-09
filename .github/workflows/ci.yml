@@ -30,9 +30,10 @@ jobs:
       # Without --release, the version is suffixed with the build time.
       - name: Package VSIX
         run: npm run package
+      # Uploaded as is, not zipped: the artifact takes the .vsix's name and downloads as the .vsix.
       - uses: actions/upload-artifact@v7
         with:
-          name: vsix
           path: '*.vsix'
+          archive: false
           if-no-files-found: error
           retention-days: 30
