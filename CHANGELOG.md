@@ -5,9 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
 ### Added
 
-- `dayHours` setting: work hours of each day for the weekly elapsed time, with the session time outside them hatched.
+- `dayHours` setting: work hours of each day for the weekly elapsed time.
+- Session time outside work hours hatched.
+- Marks on the weekly bar where a day's work hours pause.
 
 ## [0.5.0] - 2026-12-07
 
@@ -106,7 +110,8 @@ First beta.
 - Options to hide the bar, the usage % or the elapsed time % in the status bar.
 - Choice of bar styles for the status bar.
 
-[unreleased]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.5.0...HEAD
+[unreleased]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.3.2...v0.4.0
