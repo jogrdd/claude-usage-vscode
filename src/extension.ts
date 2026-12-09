@@ -489,10 +489,10 @@ function viewPage(webview: vscode.Webview): string {
   .days i, .gaps i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
   /* A gap between two blocks of work hours of a day: a day boundary cut to two ticks at the track's
      edges, so it leaves the labels clear. */
-  .days i.gap { background: linear-gradient(var(--bg) 2px, transparent 2px calc(100% - 2px), var(--bg) calc(100% - 2px)); }
+  .days i.gap { background: linear-gradient(var(--bg) 1px, transparent 1px calc(100% - 1px), var(--bg) calc(100% - 1px)); }
   /* Over the empty part of the track, where the gaps to come matter most, a fainter line joins the
-     ticks. */
-  .gaps i { opacity: .45; }
+     ticks, which keep their full color. */
+  .gaps i { background: linear-gradient(var(--bg) 2px, color-mix(in srgb, var(--bg) 30%, transparent) 2px calc(100% - 2px), var(--bg) calc(100% - 2px)); }
   /* The time that does not count: thin stripes, cut to the track's rounded ends; of the text's
      color over the empty part of the track, of the view's background over the fill. */
   .off-hours { position: absolute; inset: 0; border-radius: 3px; overflow: hidden; pointer-events: none; }
