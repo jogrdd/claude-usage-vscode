@@ -1,9 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  devVersion,
   isTestProxyCommand,
   manifestProblems,
   withoutTestProxy,
+  withVersion,
   type JsonObject,
 } from '../scripts/packageManifest.ts';
 
@@ -132,6 +134,31 @@ describe('withoutTestProxy', () => {
       name: 'x',
       version: '1.0.0',
     });
+  });
+});
+
+describe('devVersion', () => {
+  it('suffixes the version with the UTC time to the second, as one numeric identifier', () => {
+    assert.equal(
+      devVersion('0.5.0', new Date('2026-12-09T09:03:05.678+01:00')),
+      '0.5.0-dev.20261209080305',
+    );
+  });
+
+  it('gives a later build a later version', () => {
+    const earlier = devVersion('0.5.0', new Date('2026-12-09T09:59:59Z'));
+    const later = devVersion('0.5.0', new Date('2026-12-09T10:00:00Z'));
+    assert.ok(earlier < later);
+  });
+});
+
+describe('withVersion', () => {
+  it('replaces the version, keeping the order of the keys and the given manifest', () => {
+    const source = manifest();
+    const changed = withVersion(source, '0.4.1-dev.20261209080305');
+    assert.deepEqual(changed, { ...manifest(), version: '0.4.1-dev.20261209080305' });
+    assert.deepEqual(Object.keys(changed), Object.keys(source));
+    assert.deepEqual(source, manifest());
   });
 });
 

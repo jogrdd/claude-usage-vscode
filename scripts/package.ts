@@ -1,6 +1,8 @@
-// npm run package [-- --out <path>]: writes the .vsix without the test proxy commands, then
-// checks the manifest inside it. package.json is swapped only while vsce runs, and restored even
-// when vsce fails or the run is stopped by Ctrl-C or SIGTERM.
+// npm run package [-- --release] [-- --out <path>]: writes the .vsix without the test proxy
+// commands, then checks the manifest inside it. Without --release, the version is suffixed with
+// the build time, so installing the build never collides with a release or an earlier build in
+// VS Code's caches. package.json is swapped only while vsce runs, and restored even when vsce
+// fails or the run is stopped by Ctrl-C or SIGTERM.
 
 import { spawn } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
@@ -8,7 +10,13 @@ import { join, relative, resolve as resolvePath } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openPromise, type Entry } from 'yauzl';
 import { withSwappedManifest, type StopSignal, type SwapOutcome } from './manifestSwap.ts';
-import { manifestProblems, withoutTestProxy, type JsonObject } from './packageManifest.ts';
+import {
+  devVersion,
+  manifestProblems,
+  withoutTestProxy,
+  withVersion,
+  type JsonObject,
+} from './packageManifest.ts';
 
 const SIGNAL_EXIT_CODES: Record<StopSignal, number> = { SIGINT: 130, SIGTERM: 143 };
 
@@ -66,19 +74,23 @@ function fail(messages: string[], vsix?: string): never {
   process.exit(1);
 }
 
-const { values } = parseArgs({ options: { out: { type: 'string' } } });
+const { values } = parseArgs({
+  options: { out: { type: 'string' }, release: { type: 'boolean' } },
+});
 const source = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as JsonObject & {
   name: string;
   version: string;
 };
-const out = resolvePath(root, values.out ?? `${source.name}-${source.version}.vsix`);
+const version = values.release ? source.version : devVersion(source.version, new Date());
+const target = withVersion(source, version);
+const out = resolvePath(root, values.out ?? `${source.name}-${version}.vsix`);
 
 rmSync(out, { force: true });
 let packaging: SwapOutcome<{ ok: boolean }>;
 try {
   packaging = await withSwappedManifest(
     root,
-    `${JSON.stringify(withoutTestProxy(source), null, 2)}\n`,
+    `${JSON.stringify(withoutTestProxy(target), null, 2)}\n`,
     (stop) => runVsce(out, stop),
   );
 } catch (error) {
@@ -96,8 +108,8 @@ try {
 } catch (error) {
   fail([error instanceof Error ? error.message : String(error)], out);
 }
-const problems = manifestProblems(packaged, source);
+const problems = manifestProblems(packaged, target);
 if (problems.length > 0) fail(problems, out);
 console.log(
-  `${relative(process.cwd(), out)}: checked, no test proxy command and the rest as in package.json`,
+  `${relative(process.cwd(), out)}: checked, version ${version}, no test proxy command and the rest as in package.json`,
 );

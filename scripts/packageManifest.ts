@@ -85,6 +85,20 @@ export function withoutTestProxy(manifest: JsonObject): JsonObject {
   });
 }
 
+/**
+ * The version of a build that is not a release: `version` suffixed with the UTC time `at`, to the
+ * second, such as 0.5.0-dev.20261209143205. The time is a single numeric identifier, as semver
+ * refuses a leading zero in one, which 09 for 9 a.m. would be on its own.
+ */
+export function devVersion(version: string, at: Date): string {
+  return `${version}-dev.${at.toISOString().replace(/\D/g, '').slice(0, 14)}`;
+}
+
+/** A copy of the manifest with another version, keeping the order of the keys. */
+export function withVersion(manifest: JsonObject, version: string): JsonObject {
+  return withValue(manifest, 'version', () => version);
+}
+
 function childPath(path: string, key: string | number): string {
   if (typeof key === 'number') return `${path}[${key}]`;
   if (!/^[A-Za-z_$][\w$]*$/.test(key)) return `${path}[${JSON.stringify(key)}]`;
