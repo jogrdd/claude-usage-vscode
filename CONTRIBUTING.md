@@ -62,7 +62,7 @@ Like Claude Code, the proxy prints a debug log only when asked for it with `--de
 
 ## CI
 
-- **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): on every push to `main` and every pull request, runs the checks and uploads the `.vsix`, written by `npm run package`, as a workflow artifact (kept 30 days).
+- **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): on every push to `main` and every pull request, runs the checks and uploads the `.vsix`, written by `npm run package`, as a workflow artifact (kept 30 days). The version is suffixed with the UTC build time, such as `0.5.0-ci.20261209143205`, so installing it never reuses the version of a release or an earlier build.
 - **Release** ([`.github/workflows/release.yml`](.github/workflows/release.yml)): on a `vX.Y.Z` tag, checks that the tag matches `package.json`, packages the `.vsix` with `npm run package` (nothing is published if its check fails), publishes it to the Visual Studio Marketplace and attaches it to a new GitHub Release. It signs in to the Marketplace through [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (OIDC, no stored token): the `jogrdd` publisher has a policy for this repository and `release.yml`. Renaming the workflow file breaks publishing until the policy is updated.
 
 ## Release
