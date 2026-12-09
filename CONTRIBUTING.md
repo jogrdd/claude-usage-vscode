@@ -23,9 +23,11 @@ To check the colors and the reset without waiting hours, run **Claude Usage: Pre
 | `npm run check`     | Everything CI checks: typecheck, lint, format, tests                                       |
 | `npm run package`   | Build in production mode and write the `.vsix`, without the test proxy commands (below)    |
 
-Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), the days of the week and their time zone in [`src/weekDays.ts`](src/weekDays.ts), the content of the Claude Usage view in [`src/view.ts`](src/view.ts), the content of the status bar items in [`src/statusBar.ts`](src/statusBar.ts), and the answers of the test proxy (below) in [`src/testProxy.ts`](src/testProxy.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
+Code that needs no `vscode` API (computations, formatting) goes in [`src/usage.ts`](src/usage.ts), the days of the week and their time zone in [`src/weekDays.ts`](src/weekDays.ts), the format of a day's work hours in [`src/dayHours.ts`](src/dayHours.ts), the content of the Claude Usage view in [`src/view.ts`](src/view.ts), the content of the status bar items in [`src/statusBar.ts`](src/statusBar.ts), and the answers of the test proxy (below) in [`src/testProxy.ts`](src/testProxy.ts), so it can be unit-tested in plain Node. Tests live in `test/*.test.ts`.
 
 The list of the **Time Zone** setting is a snapshot of the tz database in `package.json`. To refresh it, run `node scripts/time-zones.mjs`: it reads `/usr/share/zoneinfo/zone1970.tab` (present in the dev container), or the `zone1970.tab` whose path you give it, and keeps every zone under its current name, plus `UTC`.
+
+The pattern the Settings editor checks each day of the **Day Hours** setting with is written into `package.json` from [`src/dayHours.ts`](src/dayHours.ts). After changing the format there, run `node scripts/day-hours-pattern.ts`; a test fails while `package.json` holds another pattern.
 
 To try a packaged build in your own VS Code: `code --install-extension claude-usage-hpee5o-<version>.vsix`.
 

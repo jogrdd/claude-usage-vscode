@@ -20,7 +20,8 @@ import {
   textBar,
   windowState,
 } from '../src/usage.ts';
-import { daysTimeZone } from '../src/weekDays.ts';
+import { WHOLE_DAY } from '../src/dayHours.ts';
+import { daysTimeZone, weekCalendar } from '../src/weekDays.ts';
 import type { WeekCalendar } from '../src/weekDays.ts';
 import type {
   BarStyle,
@@ -34,10 +35,18 @@ import type {
 const [FIVE_HOUR, SEVEN_DAY] = WINDOWS;
 const NOW = Date.parse('2026-01-01T12:00:00Z');
 const inSeconds = (s: number) => new Date(NOW + s * 1000).toISOString();
+/** Every day of the week whole. */
+function whole() {
+  return Array.from({ length: 7 }, () => WHOLE_DAY);
+}
 /** Every day weighs the same: the weekly elapsed time grows evenly. */
-const CAL: WeekCalendar = { weights: [1, 1, 1, 1, 1, 1, 1], timeZone: 'UTC' };
+const CAL: WeekCalendar = { weights: [1, 1, 1, 1, 1, 1, 1], hours: whole(), timeZone: 'UTC' };
 /** Weight 1, except Saturday and Sunday 0.5, in Paris. */
-const WEEKEND_HALF: WeekCalendar = { weights: [1, 1, 1, 1, 1, 0.5, 0.5], timeZone: 'Europe/Paris' };
+const WEEKEND_HALF: WeekCalendar = {
+  weights: [1, 1, 1, 1, 1, 0.5, 0.5],
+  hours: whole(),
+  timeZone: 'Europe/Paris',
+};
 
 describe('windowState', () => {
   it('returns null when the window is missing or has no utilization', () => {
@@ -123,6 +132,44 @@ describe('windowState', () => {
     assert.equal(even?.level, 'bad');
   });
 
+  it('weighs the weekly elapsed time by the work hours of each day, and the level follows it', () => {
+    // Workdays 08:00–18:00, Saturday 10:00–12:00 and 15:00–17:00, Sunday weighs 0: on Friday at
+    // 12:00, 44 of 54 hours have elapsed, against 4.5 of 7 days.
+    const hours = { 'Other days': '08:00-18:00', Saturday: '10:00-12:00, 15:00-17:00' };
+    const data = { seven_day: { utilization: 85, resets_at: '2026-12-14T00:00+01:00' } };
+    const now = Date.parse('2026-12-11T12:00+01:00');
+    const state = (calendar: WeekCalendar) =>
+      windowState(SEVEN_DAY, data, null, false, DEFAULT_THRESHOLDS, calendar, now);
+    const worked = state(weekCalendar({ Sunday: 0 }, hours, 'Europe/Paris'));
+    assert.equal(Math.round((worked?.time ?? -1) * 100) / 100, 81.48);
+    assert.equal(worked?.level, 'warn');
+    assert.equal(state(weekCalendar(undefined, undefined, 'Europe/Paris'))?.level, 'bad');
+  });
+
+  it('gives the 5-hour window its time outside the work hours, leaving its numbers as they are', () => {
+    const office = weekCalendar(undefined, { 'Other days': '08:00-18:00' }, 'Europe/Paris');
+    const whole = weekCalendar(undefined, undefined, 'Europe/Paris');
+    const now = Date.parse('2026-12-08T17:00+01:00');
+    // A session from 16:00 to 21:00: 18:00 to 21:00 is outside the hours.
+    const data = { five_hour: { utilization: 50, resets_at: '2026-12-08T21:00+01:00' } };
+    const state = (calendar: WeekCalendar, d: UsageData = data) =>
+      windowState(FIVE_HOUR, d, null, false, DEFAULT_THRESHOLDS, calendar, now);
+    const st = state(office);
+    assert.deepEqual(
+      st?.offHours.map(({ start, width }) => [Math.round(start), Math.round(width)]),
+      [[40, 60]],
+    );
+    assert.deepEqual({ ...st, offHours: [] }, state(whole));
+    assert.deepEqual(state(whole)?.offHours, []);
+    const unstarted = state(office, { five_hour: { utilization: 0, resets_at: null } });
+    assert.deepEqual(unstarted?.offHours, []);
+    const week = { seven_day: { utilization: 50, resets_at: '2026-12-14T00:00+01:00' } };
+    assert.deepEqual(
+      windowState(SEVEN_DAY, week, null, false, DEFAULT_THRESHOLDS, office, now)?.offHours,
+      [],
+    );
+  });
+
   it('gives the weekly window its day segments', () => {
     const data = { seven_day: { utilization: 10, resets_at: '2026-12-10T00:00+01:00' } };
     const st = windowState(SEVEN_DAY, data, null, false, undefined, WEEKEND_HALF, NOW);
@@ -189,6 +236,7 @@ describe('windowState', () => {
       remain: null,
       level: 'under',
       days: null,
+      offHours: [],
       fetch: null,
       resetPassed: true,
     });
@@ -297,6 +345,7 @@ describe('shownStates', () => {
     remain,
     level: 'under',
     days: null,
+    offHours: [],
     fetch: null,
     resetPassed: false,
   });

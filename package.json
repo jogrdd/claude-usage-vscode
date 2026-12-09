@@ -182,10 +182,69 @@
             "Saturday": 1,
             "Sunday": 1
           },
-          "markdownDescription": "Weight of each day of the week in the weekly elapsed time. Weights are relative to each other: with the weekend at 0.5, a weekend day counts half a weekday. 0 leaves a day out. The days follow `#claudeUsage.timeZone#`."
+          "markdownDescription": "Weight of each day of the week in the weekly elapsed time. Weights are relative to each other: with the weekend at 0.5, a weekend day counts half a weekday. 0 leaves a day out, such as a day off. The days follow `#claudeUsage.timeZone#`. `#claudeUsage.dayHours#` gives the shape of each day and the weights how much it counts; combining hours with weights other than 0 and 1 can be confusing."
+        },
+        "claudeUsage.dayHours": {
+          "order": 2,
+          "type": "object",
+          "properties": {
+            "Other days": {
+              "type": "string",
+              "description": "Work hours of every day not listed.",
+              "pattern": "^(?:(?:(?:0?0(?::[0-5]\\d)? *- *(?:[01]?\\d|2[0-3])|0?1(?::[0-5]\\d)? *- *(?:0?[1-9]|1\\d|2[0-3])|0?2(?::[0-5]\\d)? *- *(?:0?[2-9]|1\\d|2[0-3])|0?3(?::[0-5]\\d)? *- *(?:0?[3-9]|1\\d|2[0-3])|0?4(?::[0-5]\\d)? *- *(?:0?[4-9]|1\\d|2[0-3])|0?5(?::[0-5]\\d)? *- *(?:0?[5-9]|1\\d|2[0-3])|0?6(?::[0-5]\\d)? *- *(?:0?[6-9]|1\\d|2[0-3])|0?7(?::[0-5]\\d)? *- *(?:0?[7-9]|1\\d|2[0-3])|0?8(?::[0-5]\\d)? *- *(?:0?[89]|1\\d|2[0-3])|0?9(?::[0-5]\\d)? *- *(?:0?9|1\\d|2[0-3])|10(?::[0-5]\\d)? *- *(?:1\\d|2[0-3])|11(?::[0-5]\\d)? *- *(?:1[1-9]|2[0-3])|12(?::[0-5]\\d)? *- *(?:1[2-9]|2[0-3])|13(?::[0-5]\\d)? *- *(?:1[3-9]|2[0-3])|14(?::[0-5]\\d)? *- *(?:1[4-9]|2[0-3])|15(?::[0-5]\\d)? *- *(?:1[5-9]|2[0-3])|16(?::[0-5]\\d)? *- *(?:1[6-9]|2[0-3])|17(?::[0-5]\\d)? *- *(?:1[7-9]|2[0-3])|18(?::[0-5]\\d)? *- *(?:1[89]|2[0-3])|19(?::[0-5]\\d)? *- *(?:19|2[0-3])|20(?::[0-5]\\d)? *- *(?:2[0-3])|21(?::[0-5]\\d)? *- *(?:2[1-3])|22(?::[0-5]\\d)? *- *(?:2[23])|23(?::[0-5]\\d)? *- *(?:23))(?::[0-5]\\d)?|(?:[01]?\\d|2[0-3])(?::[0-5]\\d)? *- *24(?::00)?)(?: *, *(?=\\d)|$))+$",
+              "patternErrorMessage": "Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as 09:00-12:30, 13:30-18:00."
+            },
+            "Monday": {
+              "type": "string",
+              "description": "Work hours on Mondays.",
+              "pattern": "^(?:(?:(?:0?0(?::[0-5]\\d)? *- *(?:[01]?\\d|2[0-3])|0?1(?::[0-5]\\d)? *- *(?:0?[1-9]|1\\d|2[0-3])|0?2(?::[0-5]\\d)? *- *(?:0?[2-9]|1\\d|2[0-3])|0?3(?::[0-5]\\d)? *- *(?:0?[3-9]|1\\d|2[0-3])|0?4(?::[0-5]\\d)? *- *(?:0?[4-9]|1\\d|2[0-3])|0?5(?::[0-5]\\d)? *- *(?:0?[5-9]|1\\d|2[0-3])|0?6(?::[0-5]\\d)? *- *(?:0?[6-9]|1\\d|2[0-3])|0?7(?::[0-5]\\d)? *- *(?:0?[7-9]|1\\d|2[0-3])|0?8(?::[0-5]\\d)? *- *(?:0?[89]|1\\d|2[0-3])|0?9(?::[0-5]\\d)? *- *(?:0?9|1\\d|2[0-3])|10(?::[0-5]\\d)? *- *(?:1\\d|2[0-3])|11(?::[0-5]\\d)? *- *(?:1[1-9]|2[0-3])|12(?::[0-5]\\d)? *- *(?:1[2-9]|2[0-3])|13(?::[0-5]\\d)? *- *(?:1[3-9]|2[0-3])|14(?::[0-5]\\d)? *- *(?:1[4-9]|2[0-3])|15(?::[0-5]\\d)? *- *(?:1[5-9]|2[0-3])|16(?::[0-5]\\d)? *- *(?:1[6-9]|2[0-3])|17(?::[0-5]\\d)? *- *(?:1[7-9]|2[0-3])|18(?::[0-5]\\d)? *- *(?:1[89]|2[0-3])|19(?::[0-5]\\d)? *- *(?:19|2[0-3])|20(?::[0-5]\\d)? *- *(?:2[0-3])|21(?::[0-5]\\d)? *- *(?:2[1-3])|22(?::[0-5]\\d)? *- *(?:2[23])|23(?::[0-5]\\d)? *- *(?:23))(?::[0-5]\\d)?|(?:[01]?\\d|2[0-3])(?::[0-5]\\d)? *- *24(?::00)?)(?: *, *(?=\\d)|$))+$",
+              "patternErrorMessage": "Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as 09:00-12:30, 13:30-18:00."
+            },
+            "Tuesday": {
+              "type": "string",
+              "description": "Work hours on Tuesdays.",
+              "pattern": "^(?:(?:(?:0?0(?::[0-5]\\d)? *- *(?:[01]?\\d|2[0-3])|0?1(?::[0-5]\\d)? *- *(?:0?[1-9]|1\\d|2[0-3])|0?2(?::[0-5]\\d)? *- *(?:0?[2-9]|1\\d|2[0-3])|0?3(?::[0-5]\\d)? *- *(?:0?[3-9]|1\\d|2[0-3])|0?4(?::[0-5]\\d)? *- *(?:0?[4-9]|1\\d|2[0-3])|0?5(?::[0-5]\\d)? *- *(?:0?[5-9]|1\\d|2[0-3])|0?6(?::[0-5]\\d)? *- *(?:0?[6-9]|1\\d|2[0-3])|0?7(?::[0-5]\\d)? *- *(?:0?[7-9]|1\\d|2[0-3])|0?8(?::[0-5]\\d)? *- *(?:0?[89]|1\\d|2[0-3])|0?9(?::[0-5]\\d)? *- *(?:0?9|1\\d|2[0-3])|10(?::[0-5]\\d)? *- *(?:1\\d|2[0-3])|11(?::[0-5]\\d)? *- *(?:1[1-9]|2[0-3])|12(?::[0-5]\\d)? *- *(?:1[2-9]|2[0-3])|13(?::[0-5]\\d)? *- *(?:1[3-9]|2[0-3])|14(?::[0-5]\\d)? *- *(?:1[4-9]|2[0-3])|15(?::[0-5]\\d)? *- *(?:1[5-9]|2[0-3])|16(?::[0-5]\\d)? *- *(?:1[6-9]|2[0-3])|17(?::[0-5]\\d)? *- *(?:1[7-9]|2[0-3])|18(?::[0-5]\\d)? *- *(?:1[89]|2[0-3])|19(?::[0-5]\\d)? *- *(?:19|2[0-3])|20(?::[0-5]\\d)? *- *(?:2[0-3])|21(?::[0-5]\\d)? *- *(?:2[1-3])|22(?::[0-5]\\d)? *- *(?:2[23])|23(?::[0-5]\\d)? *- *(?:23))(?::[0-5]\\d)?|(?:[01]?\\d|2[0-3])(?::[0-5]\\d)? *- *24(?::00)?)(?: *, *(?=\\d)|$))+$",
+              "patternErrorMessage": "Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as 09:00-12:30, 13:30-18:00."
+            },
+            "Wednesday": {
+              "type": "string",
+              "description": "Work hours on Wednesdays.",
+              "pattern": "^(?:(?:(?:0?0(?::[0-5]\\d)? *- *(?:[01]?\\d|2[0-3])|0?1(?::[0-5]\\d)? *- *(?:0?[1-9]|1\\d|2[0-3])|0?2(?::[0-5]\\d)? *- *(?:0?[2-9]|1\\d|2[0-3])|0?3(?::[0-5]\\d)? *- *(?:0?[3-9]|1\\d|2[0-3])|0?4(?::[0-5]\\d)? *- *(?:0?[4-9]|1\\d|2[0-3])|0?5(?::[0-5]\\d)? *- *(?:0?[5-9]|1\\d|2[0-3])|0?6(?::[0-5]\\d)? *- *(?:0?[6-9]|1\\d|2[0-3])|0?7(?::[0-5]\\d)? *- *(?:0?[7-9]|1\\d|2[0-3])|0?8(?::[0-5]\\d)? *- *(?:0?[89]|1\\d|2[0-3])|0?9(?::[0-5]\\d)? *- *(?:0?9|1\\d|2[0-3])|10(?::[0-5]\\d)? *- *(?:1\\d|2[0-3])|11(?::[0-5]\\d)? *- *(?:1[1-9]|2[0-3])|12(?::[0-5]\\d)? *- *(?:1[2-9]|2[0-3])|13(?::[0-5]\\d)? *- *(?:1[3-9]|2[0-3])|14(?::[0-5]\\d)? *- *(?:1[4-9]|2[0-3])|15(?::[0-5]\\d)? *- *(?:1[5-9]|2[0-3])|16(?::[0-5]\\d)? *- *(?:1[6-9]|2[0-3])|17(?::[0-5]\\d)? *- *(?:1[7-9]|2[0-3])|18(?::[0-5]\\d)? *- *(?:1[89]|2[0-3])|19(?::[0-5]\\d)? *- *(?:19|2[0-3])|20(?::[0-5]\\d)? *- *(?:2[0-3])|21(?::[0-5]\\d)? *- *(?:2[1-3])|22(?::[0-5]\\d)? *- *(?:2[23])|23(?::[0-5]\\d)? *- *(?:23))(?::[0-5]\\d)?|(?:[01]?\\d|2[0-3])(?::[0-5]\\d)? *- *24(?::00)?)(?: *, *(?=\\d)|$))+$",
+              "patternErrorMessage": "Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as 09:00-12:30, 13:30-18:00."
+            },
+            "Thursday": {
+              "type": "string",
+              "description": "Work hours on Thursdays.",
+              "pattern": "^(?:(?:(?:0?0(?::[0-5]\\d)? *- *(?:[01]?\\d|2[0-3])|0?1(?::[0-5]\\d)? *- *(?:0?[1-9]|1\\d|2[0-3])|0?2(?::[0-5]\\d)? *- *(?:0?[2-9]|1\\d|2[0-3])|0?3(?::[0-5]\\d)? *- *(?:0?[3-9]|1\\d|2[0-3])|0?4(?::[0-5]\\d)? *- *(?:0?[4-9]|1\\d|2[0-3])|0?5(?::[0-5]\\d)? *- *(?:0?[5-9]|1\\d|2[0-3])|0?6(?::[0-5]\\d)? *- *(?:0?[6-9]|1\\d|2[0-3])|0?7(?::[0-5]\\d)? *- *(?:0?[7-9]|1\\d|2[0-3])|0?8(?::[0-5]\\d)? *- *(?:0?[89]|1\\d|2[0-3])|0?9(?::[0-5]\\d)? *- *(?:0?9|1\\d|2[0-3])|10(?::[0-5]\\d)? *- *(?:1\\d|2[0-3])|11(?::[0-5]\\d)? *- *(?:1[1-9]|2[0-3])|12(?::[0-5]\\d)? *- *(?:1[2-9]|2[0-3])|13(?::[0-5]\\d)? *- *(?:1[3-9]|2[0-3])|14(?::[0-5]\\d)? *- *(?:1[4-9]|2[0-3])|15(?::[0-5]\\d)? *- *(?:1[5-9]|2[0-3])|16(?::[0-5]\\d)? *- *(?:1[6-9]|2[0-3])|17(?::[0-5]\\d)? *- *(?:1[7-9]|2[0-3])|18(?::[0-5]\\d)? *- *(?:1[89]|2[0-3])|19(?::[0-5]\\d)? *- *(?:19|2[0-3])|20(?::[0-5]\\d)? *- *(?:2[0-3])|21(?::[0-5]\\d)? *- *(?:2[1-3])|22(?::[0-5]\\d)? *- *(?:2[23])|23(?::[0-5]\\d)? *- *(?:23))(?::[0-5]\\d)?|(?:[01]?\\d|2[0-3])(?::[0-5]\\d)? *- *24(?::00)?)(?: *, *(?=\\d)|$))+$",
+              "patternErrorMessage": "Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as 09:00-12:30, 13:30-18:00."
+            },
+            "Friday": {
+              "type": "string",
+              "description": "Work hours on Fridays.",
+              "pattern": "^(?:(?:(?:0?0(?::[0-5]\\d)? *- *(?:[01]?\\d|2[0-3])|0?1(?::[0-5]\\d)? *- *(?:0?[1-9]|1\\d|2[0-3])|0?2(?::[0-5]\\d)? *- *(?:0?[2-9]|1\\d|2[0-3])|0?3(?::[0-5]\\d)? *- *(?:0?[3-9]|1\\d|2[0-3])|0?4(?::[0-5]\\d)? *- *(?:0?[4-9]|1\\d|2[0-3])|0?5(?::[0-5]\\d)? *- *(?:0?[5-9]|1\\d|2[0-3])|0?6(?::[0-5]\\d)? *- *(?:0?[6-9]|1\\d|2[0-3])|0?7(?::[0-5]\\d)? *- *(?:0?[7-9]|1\\d|2[0-3])|0?8(?::[0-5]\\d)? *- *(?:0?[89]|1\\d|2[0-3])|0?9(?::[0-5]\\d)? *- *(?:0?9|1\\d|2[0-3])|10(?::[0-5]\\d)? *- *(?:1\\d|2[0-3])|11(?::[0-5]\\d)? *- *(?:1[1-9]|2[0-3])|12(?::[0-5]\\d)? *- *(?:1[2-9]|2[0-3])|13(?::[0-5]\\d)? *- *(?:1[3-9]|2[0-3])|14(?::[0-5]\\d)? *- *(?:1[4-9]|2[0-3])|15(?::[0-5]\\d)? *- *(?:1[5-9]|2[0-3])|16(?::[0-5]\\d)? *- *(?:1[6-9]|2[0-3])|17(?::[0-5]\\d)? *- *(?:1[7-9]|2[0-3])|18(?::[0-5]\\d)? *- *(?:1[89]|2[0-3])|19(?::[0-5]\\d)? *- *(?:19|2[0-3])|20(?::[0-5]\\d)? *- *(?:2[0-3])|21(?::[0-5]\\d)? *- *(?:2[1-3])|22(?::[0-5]\\d)? *- *(?:2[23])|23(?::[0-5]\\d)? *- *(?:23))(?::[0-5]\\d)?|(?:[01]?\\d|2[0-3])(?::[0-5]\\d)? *- *24(?::00)?)(?: *, *(?=\\d)|$))+$",
+              "patternErrorMessage": "Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as 09:00-12:30, 13:30-18:00."
+            },
+            "Saturday": {
+              "type": "string",
+              "description": "Work hours on Saturdays.",
+              "pattern": "^(?:(?:(?:0?0(?::[0-5]\\d)? *- *(?:[01]?\\d|2[0-3])|0?1(?::[0-5]\\d)? *- *(?:0?[1-9]|1\\d|2[0-3])|0?2(?::[0-5]\\d)? *- *(?:0?[2-9]|1\\d|2[0-3])|0?3(?::[0-5]\\d)? *- *(?:0?[3-9]|1\\d|2[0-3])|0?4(?::[0-5]\\d)? *- *(?:0?[4-9]|1\\d|2[0-3])|0?5(?::[0-5]\\d)? *- *(?:0?[5-9]|1\\d|2[0-3])|0?6(?::[0-5]\\d)? *- *(?:0?[6-9]|1\\d|2[0-3])|0?7(?::[0-5]\\d)? *- *(?:0?[7-9]|1\\d|2[0-3])|0?8(?::[0-5]\\d)? *- *(?:0?[89]|1\\d|2[0-3])|0?9(?::[0-5]\\d)? *- *(?:0?9|1\\d|2[0-3])|10(?::[0-5]\\d)? *- *(?:1\\d|2[0-3])|11(?::[0-5]\\d)? *- *(?:1[1-9]|2[0-3])|12(?::[0-5]\\d)? *- *(?:1[2-9]|2[0-3])|13(?::[0-5]\\d)? *- *(?:1[3-9]|2[0-3])|14(?::[0-5]\\d)? *- *(?:1[4-9]|2[0-3])|15(?::[0-5]\\d)? *- *(?:1[5-9]|2[0-3])|16(?::[0-5]\\d)? *- *(?:1[6-9]|2[0-3])|17(?::[0-5]\\d)? *- *(?:1[7-9]|2[0-3])|18(?::[0-5]\\d)? *- *(?:1[89]|2[0-3])|19(?::[0-5]\\d)? *- *(?:19|2[0-3])|20(?::[0-5]\\d)? *- *(?:2[0-3])|21(?::[0-5]\\d)? *- *(?:2[1-3])|22(?::[0-5]\\d)? *- *(?:2[23])|23(?::[0-5]\\d)? *- *(?:23))(?::[0-5]\\d)?|(?:[01]?\\d|2[0-3])(?::[0-5]\\d)? *- *24(?::00)?)(?: *, *(?=\\d)|$))+$",
+              "patternErrorMessage": "Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as 09:00-12:30, 13:30-18:00."
+            },
+            "Sunday": {
+              "type": "string",
+              "description": "Work hours on Sundays.",
+              "pattern": "^(?:(?:(?:0?0(?::[0-5]\\d)? *- *(?:[01]?\\d|2[0-3])|0?1(?::[0-5]\\d)? *- *(?:0?[1-9]|1\\d|2[0-3])|0?2(?::[0-5]\\d)? *- *(?:0?[2-9]|1\\d|2[0-3])|0?3(?::[0-5]\\d)? *- *(?:0?[3-9]|1\\d|2[0-3])|0?4(?::[0-5]\\d)? *- *(?:0?[4-9]|1\\d|2[0-3])|0?5(?::[0-5]\\d)? *- *(?:0?[5-9]|1\\d|2[0-3])|0?6(?::[0-5]\\d)? *- *(?:0?[6-9]|1\\d|2[0-3])|0?7(?::[0-5]\\d)? *- *(?:0?[7-9]|1\\d|2[0-3])|0?8(?::[0-5]\\d)? *- *(?:0?[89]|1\\d|2[0-3])|0?9(?::[0-5]\\d)? *- *(?:0?9|1\\d|2[0-3])|10(?::[0-5]\\d)? *- *(?:1\\d|2[0-3])|11(?::[0-5]\\d)? *- *(?:1[1-9]|2[0-3])|12(?::[0-5]\\d)? *- *(?:1[2-9]|2[0-3])|13(?::[0-5]\\d)? *- *(?:1[3-9]|2[0-3])|14(?::[0-5]\\d)? *- *(?:1[4-9]|2[0-3])|15(?::[0-5]\\d)? *- *(?:1[5-9]|2[0-3])|16(?::[0-5]\\d)? *- *(?:1[6-9]|2[0-3])|17(?::[0-5]\\d)? *- *(?:1[7-9]|2[0-3])|18(?::[0-5]\\d)? *- *(?:1[89]|2[0-3])|19(?::[0-5]\\d)? *- *(?:19|2[0-3])|20(?::[0-5]\\d)? *- *(?:2[0-3])|21(?::[0-5]\\d)? *- *(?:2[1-3])|22(?::[0-5]\\d)? *- *(?:2[23])|23(?::[0-5]\\d)? *- *(?:23))(?::[0-5]\\d)?|(?:[01]?\\d|2[0-3])(?::[0-5]\\d)? *- *24(?::00)?)(?: *, *(?=\\d)|$))+$",
+              "patternErrorMessage": "Blocks H[:MM]-H[:MM] separated by commas, each ending at or after its start hour, such as 09:00-12:30, 13:30-18:00."
+            }
+          },
+          "additionalProperties": false,
+          "default": {
+            "Other days": "00:00-24:00"
+          },
+          "markdownDescription": "Work hours of each day of the week: the weekly elapsed time grows only during them. Blocks `H[:MM]-H[:MM]` separated by commas, such as `09:00-12:30, 13:30-18:00`; an invalid value counts as the whole day. **Other days** applies to every day not listed. The hours give the shape of a day and `#claudeUsage.dayWeights#` how much it counts: a day off has the weight 0. The hours follow `#claudeUsage.timeZone#`. In the Claude Usage view, the time of the 5-hour session outside them, or on a day off, is hatched. Combining hours with weights other than 0 and 1 can be confusing."
         },
         "claudeUsage.timeZone": {
-          "order": 2,
+          "order": 3,
           "type": "string",
           "default": "",
           "enum": [
@@ -507,10 +566,10 @@
           "enumItemLabels": [
             "Automatic"
           ],
-          "markdownDescription": "Time zone in which the days of `#claudeUsage.dayWeights#` start and end. It follows summer time by itself (except UTC). **Automatic**: the time zone VS Code shows times in; on a remote host, the host's until the view is opened once. A name that is not known counts as Automatic."
+          "markdownDescription": "Time zone in which the days of `#claudeUsage.dayWeights#` start and end and the hours of `#claudeUsage.dayHours#` are read. It follows summer time by itself (except UTC). **Automatic**: the time zone VS Code shows times in; on a remote host, the host's until the view is opened once. A name that is not known counts as Automatic."
         },
         "claudeUsage.thresholdBase": {
-          "order": 3,
+          "order": 4,
           "type": "string",
           "enum": [
             "remaining",
@@ -524,7 +583,7 @@
           "markdownDescription": "What the yellow and red thresholds are a percentage of. [Preview the colors](command:claudeUsage.preview) with the current settings."
         },
         "claudeUsage.yellowThreshold": {
-          "order": 4,
+          "order": 5,
           "type": "number",
           "default": 15,
           "minimum": 0,
@@ -532,7 +591,7 @@
           "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from green to yellow, in % (see `#claudeUsage.thresholdBase#`). At or below elapsed time, the bar is white."
         },
         "claudeUsage.redThreshold": {
-          "order": 5,
+          "order": 6,
           "type": "number",
           "default": 50,
           "minimum": 0,
@@ -540,13 +599,13 @@
           "markdownDescription": "How far usage may run ahead of elapsed time before the bar turns from yellow to red, in % (see `#claudeUsage.thresholdBase#`)."
         },
         "claudeUsage.statusBar.showBar": {
-          "order": 6,
+          "order": 7,
           "type": "boolean",
           "default": true,
           "description": "Show the bar graph in the status bar."
         },
         "claudeUsage.statusBar.barStyle": {
-          "order": 7,
+          "order": 8,
           "type": "string",
           "enum": [
             "blocks",
@@ -578,19 +637,19 @@
           "markdownDescription": "Glyphs of the bar graph in the status bar. Some fonts lack some glyphs or draw them at uneven widths: [try the styles live](command:claudeUsage.chooseBarStyle) in the status bar."
         },
         "claudeUsage.statusBar.showUsage": {
-          "order": 8,
+          "order": 9,
           "type": "boolean",
           "default": true,
           "description": "Show the usage % in the status bar."
         },
         "claudeUsage.statusBar.showTime": {
-          "order": 9,
+          "order": 10,
           "type": "boolean",
           "default": true,
           "description": "Show the elapsed time % of the window (⏱) in the status bar."
         },
         "claudeUsage.statusBar.alignment": {
-          "order": 10,
+          "order": 11,
           "type": "string",
           "enum": [
             "right",
@@ -604,19 +663,19 @@
           "description": "Side of the status bar the usage is shown on."
         },
         "claudeUsage.statusBar.priority": {
-          "order": 11,
+          "order": 12,
           "type": "number",
           "default": 0,
           "markdownDescription": "Position of the usage among the other items on the same side of the status bar (see `#claudeUsage.statusBar.alignment#`): the higher the number, the further left. Raise or lower it to move the usage past the items of other extensions."
         },
         "claudeUsage.hideUnstartedSession": {
-          "order": 12,
+          "order": 13,
           "type": "boolean",
           "default": false,
           "description": "Hide the 5-hour session in the status bar and in the Claude Usage view while it has not started (0% used, no reset time). The weekly limit always shows."
         },
         "claudeUsage.view.design": {
-          "order": 13,
+          "order": 14,
           "type": "string",
           "enum": [
             "detailed",
@@ -630,14 +689,14 @@
           "description": "Design of the Claude Usage view."
         },
         "claudeUsage.pollSeconds": {
-          "order": 14,
+          "order": 15,
           "type": "number",
           "default": 120,
           "minimum": 30,
           "description": "How often the usage is asked from Claude Code (seconds), once for all open VS Code windows that use the same Claude login. Elapsed time is updated locally every 30 s."
         },
         "claudeUsage.claudePath": {
-          "order": 15,
+          "order": 16,
           "type": "string",
           "default": "",
           "scope": "machine-overridable",

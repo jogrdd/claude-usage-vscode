@@ -1,6 +1,6 @@
 // Pure display logic: no `vscode` import, so it can be unit-tested with plain Node.
-import { weightWindow } from './weekDays.ts';
-import type { DaySegment, WeekCalendar } from './weekDays.ts';
+import { outsideHours, weightWindow } from './weekDays.ts';
+import type { BarSpan, DaySegment, WeekCalendar } from './weekDays.ts';
 
 export interface WindowDef {
   key: 'five_hour' | 'seven_day';
@@ -73,6 +73,11 @@ export interface WindowState extends WindowDef {
   level: Level;
   /** The days of a window `byDay` on its bar; null for another window or an unknown reset time. */
   days: DaySegment[] | null;
+  /**
+   * The parts of the bar of a window not `byDay` that do not count, outside the work hours or on a
+   * day that weighs 0; empty for a window `byDay` or an unknown reset time.
+   */
+  offHours: BarSpan[];
   /** When its usage was read; null if never, or in the preview. */
   fetch: WindowFetch | null;
   /** Its reset time had passed in Claude Code's answer, so its usage was not updated. */
@@ -104,6 +109,7 @@ export function windowState(
           remain: null,
           level: 'under',
           days: null,
+          offHours: [],
           fetch,
           resetPassed,
         }
@@ -112,14 +118,18 @@ export function windowState(
   let time: number | null = null;
   let remain: number | null = null;
   let days: DaySegment[] | null = null;
+  let offHours: BarSpan[] = [];
   if (d.resets_at) {
     const reset = Date.parse(d.resets_at);
     remain = Math.max(0, (reset - now) / 1000);
     if (w.byDay) ({ time, days } = weightWindow(reset, w.seconds, calendar, now));
-    else time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
+    else {
+      time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
+      offHours = outsideHours(reset - w.seconds * 1000, reset, calendar);
+    }
   }
   const level = levelFor(used, time, thresholds);
-  return { ...w, used, time, remain, level, days, fetch, resetPassed };
+  return { ...w, used, time, remain, level, days, offHours, fetch, resetPassed };
 }
 
 /**

@@ -17,6 +17,7 @@ const session: WindowState = {
   remain: 2 * 3600 + 13 * 60 + 20,
   level: 'warn',
   days: null,
+  offHours: [],
   fetch: FETCH,
   resetPassed: false,
 };
@@ -30,6 +31,7 @@ const weekly: WindowState = {
   remain: 354240,
   level: 'under',
   days: null,
+  offHours: [],
   fetch: FETCH,
   resetPassed: false,
 };
@@ -412,7 +414,7 @@ describe('day segments of the weekly bar', () => {
   const segments = (days: [DaySegment['label'], number][]): DaySegment[] => {
     let start = 0;
     return days.map(([label, width]) => {
-      const d = { label, start, width };
+      const d = { label, start, width, gaps: [] };
       start += width;
       return d;
     });
@@ -489,10 +491,81 @@ describe('day segments of the weekly bar', () => {
     assert.ok(html.includes('<span style="left:99.306%;width:0.694%"><b>Th</b></span></div>'));
   });
 
+  it('marks the gaps between blocks of work hours after the day boundaries, under the labels', () => {
+    // Workdays of 10 hours and a Saturday of two blocks of 2 hours, its gap after 52 of 54 hours.
+    const day = (100 * 10) / 54;
+    const days = segments([
+      ['Mo', day],
+      ['Tu', day],
+      ['We', day],
+      ['Th', day],
+      ['Fr', day],
+      ['Sa', (100 * 4) / 54],
+    ]);
+    days[5].gaps = [(100 * 52) / 54];
+    const marks =
+      '<div class="days">' +
+      '<i style="left:18.519%"></i><i style="left:37.037%"></i><i style="left:55.556%"></i>' +
+      '<i style="left:74.074%"></i><i style="left:92.593%"></i>' +
+      '<i class="gap" style="left:96.296%"></i></div>';
+    // Over the empty part of the track, from the end of the fill at 20%, a line joins the ticks.
+    const line =
+      '<div class="gaps off-fill" style="clip-path:inset(0 0 0 20%)">' +
+      '<i class="gap" style="left:96.296%"></i></div>';
+    assert.ok(detailed(days).includes(`${marks}${line}<div class="labels off-fill"`));
+    assert.ok(compact(days).includes(`${marks}${line}<div class="mark"`));
+    assert.ok(!detailed(weekEndingWednesday).includes('class="gaps'));
+    assert.ok(!detailed(weekEndingWednesday).includes('class="gap"'));
+  });
+
   it('draws no days without segments, as for the 5-hour window or an unknown reset time', () => {
     for (const html of [detailed(null), compact(null)]) {
       assert.ok(!html.includes('class="days"'));
       assert.ok(!html.includes('class="labels'));
     }
+  });
+});
+
+describe('session time outside the work hours', () => {
+  // A session from 16:00 to 21:00 with work hours until 18:00: its last 3 hours are outside them.
+  const outside = { ...session, offHours: [{ start: 40, width: 60 }] };
+  // Once over the empty part of the track, from the end of the fill at 62.4%, once over the fill.
+  const span = '<i style="left:40%;width:60%"></i>';
+  const hatch =
+    `<div class="off-hours off-fill" style="clip-path:inset(0 0 0 62.4%)">${span}</div>` +
+    `<div class="off-hours on-fill" style="clip-path:inset(0 37.6% 0 0)">${span}</div>`;
+
+  it('hatches it over the empty track and the fill, under the elapsed line, in both designs', () => {
+    const fill = '<div class="fill warn" style="width:62.4%"></div>';
+    const mark = '<div class="mark" style="left:40.2%"></div>';
+    for (const design of ['detailed', 'compact'] as const)
+      assert.ok(
+        viewHtml(msg({ design, states: [outside, weekly] }), localTime).includes(
+          `<div class="track">${fill}${hatch}${mark}</div>`,
+        ),
+        design,
+      );
+  });
+
+  it('hatches each part apart, cut to a thousandth of a percent', () => {
+    const parts = {
+      ...session,
+      offHours: [
+        { start: 0, width: 100 / 3 },
+        { start: 80, width: 20 },
+      ],
+    };
+    assert.ok(
+      viewHtml(msg({ states: [parts, null] }), localTime).includes(
+        '<div class="off-hours off-fill" style="clip-path:inset(0 0 0 62.4%)">' +
+          '<i style="left:0%;width:33.333%"></i>' +
+          '<i style="left:80%;width:20%"></i></div>',
+      ),
+    );
+  });
+
+  it('hatches nothing when the whole window is inside the work hours', () => {
+    for (const design of ['detailed', 'compact'] as const)
+      assert.ok(!viewHtml(msg({ design }), localTime).includes('off-hours'), design);
   });
 });

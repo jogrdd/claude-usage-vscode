@@ -20,8 +20,17 @@ grows at your pace, and the colors compare your usage with the share of your wee
 `0.5`, a weekend day counts half a weekday; `0` leaves a day out, and the elapsed time stands still on it. Days run from
 midnight to midnight in the time zone VS Code shows times in, as the Claude Usage view reports it once it has been
 opened, or in the one chosen in the `timeZone` list, such as `Europe/Paris`, or in a fixed offset such as `+01:00` typed
-in settings.json. In the Claude Usage view, the weekly bar is split into its days, each as wide as its weight, so you
-see which day the elapsed-time line is in.
+in settings.json. In the Claude Usage view, the weekly bar is split into its days, each as wide as its share of the
+week, so you see which day the elapsed-time line is in.
+
+To count only your work hours, give each day its hours in `dayHours`, as blocks such as `09:00-12:30, 13:30-18:00`: the
+weekly elapsed time then grows only inside them and stands still in between. `Other days` applies to every day not
+listed, and a value that is not valid counts as the whole day. The hours give the shape of a day and `dayWeights` how
+much it counts: a day off is a day of weight `0`. A typical setup is `Other days` at `09:00-18:00`, with `Saturday` and
+`Sunday` at `0` in `dayWeights`. In the Claude Usage view, the weekly bar marks the gaps between the blocks of a day, and
+the 5-hour session bar hatches its time that does not count, outside your hours or on a day off, so you see how much of
+the session you can still use today; its numbers stay those of the whole 5 hours. Hours can be combined with weights
+other than `0` and `1`, each block then counting its day's weight times its length, but together they can be confusing.
 
 To see the colors your thresholds give, click **Preview the colors** under the threshold settings, or run
 **Claude Usage: Preview colors**. Both bars run through a whole window with fake usage in one minute, then show your
