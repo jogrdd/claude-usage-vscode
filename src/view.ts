@@ -85,24 +85,27 @@ const onFill = (cls: string, inner: string, fill: number): string =>
   `<div class="${cls} on-fill" style="clip-path:inset(0 ${pct(100 - fill)} 0 0)">${inner}</div>`;
 
 /**
- * The day segments of a window over its track: a thin boundary where each day starts, except the
- * first, and two ticks at the track's edges at each gap between two blocks of work hours of a day,
- * which leave its middle clear for the labels; over the empty part of the track, a fainter line
- * joins them, to show the gaps still to come. With `labels`, each segment carries its day's label,
- * twice: once for the empty part of the track, once for the part under the fill, each copy clipped
- * to its part, so the page's styles can give each the color that reads over it. A segment too
- * narrow for its label hides it, by the page's styles; every segment keeps its width.
+ * The segments of a window, its days or its hours, over its track: a thin boundary where each
+ * starts, except the first, and two ticks at the track's edges at each gap between two blocks of
+ * work hours of a day, which leave its middle clear for the labels; over the empty part of the
+ * track, a fainter line joins them, to show the gaps still to come. With `labels`, each segment
+ * carries its label, twice: once for the empty part of the track, once for the part under the
+ * fill, each copy clipped to its part, so the page's styles can give each the color that reads
+ * over it. A segment too narrow for its label hides it, by the page's styles; every segment keeps
+ * its width.
  */
-function days({ days, used }: WindowState, labels: boolean): string {
-  if (!days) return '';
+function segments({ segments, used }: WindowState, labels: boolean): string {
+  if (!segments) return '';
   const fill = used ?? 0;
-  const bounds = days.slice(1).map((d) => `<i style="left:${pct(d.start)}"></i>`);
-  const gaps = days.flatMap((d) => d.gaps.map((g) => `<i class="gap" style="left:${pct(g)}"></i>`));
-  let h = `<div class="days">${bounds.join('')}${gaps.join('')}</div>`;
+  const bounds = segments.slice(1).map((s) => `<i style="left:${pct(s.start)}"></i>`);
+  const gaps = segments.flatMap((s) =>
+    s.gaps.map((g) => `<i class="gap" style="left:${pct(g)}"></i>`),
+  );
+  let h = `<div class="segments">${bounds.join('')}${gaps.join('')}</div>`;
   if (gaps.length) h += offFill('gaps', gaps.join(''), fill);
   if (!labels) return h;
-  const spans = days
-    .map((d) => `<span style="left:${pct(d.start)};width:${pct(d.width)}"><b>${d.label}</b></span>`)
+  const spans = segments
+    .map((s) => `<span style="left:${pct(s.start)};width:${pct(s.width)}"><b>${s.label}</b></span>`)
     .join('');
   return h + offFill('labels', spans, fill) + onFill('labels', spans, fill);
 }
@@ -123,13 +126,13 @@ function offHours({ offHours, used }: WindowState): string {
 
 /**
  * A track with the usage fill (empty without usage), the window's time that does not count
- * hatched, its days when it has them and, when the elapsed time is known, its line.
+ * hatched, its segments when it has them and, when the elapsed time is known, its line.
  */
 function bar(st: WindowState, labels: boolean): string {
   return (
     `<div class="track"><div class="fill ${st.level}" style="width:${st.used ?? 0}%"></div>` +
     offHours(st) +
-    days(st, labels) +
+    segments(st, labels) +
     (st.time == null ? '' : `<div class="mark" style="left:${st.time}%"></div>`) +
     '</div>'
   );

@@ -480,33 +480,36 @@ function viewPage(webview: vscode.Webview): string {
   .ok   { background: var(--vscode-charts-green); }
   .warn { background: var(--vscode-charts-yellow); }
   .bad  { background: var(--vscode-charts-red); }
-  /* The day boundaries and the labels over the fill take the color of the view's background. */
+  /* The segment boundaries and the labels over the fill take the color of the view's background. */
   .track { --bg: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
-  .days, .gaps, .labels { position: absolute; inset: 0; pointer-events: none; }
+  .segments, .gaps, .labels { position: absolute; inset: 0; pointer-events: none; }
   /* No boundary in the track's rounded ends: one there, such as after the last minute of a day
      when the week resets at 23:59, would cut the corner of the fill. */
-  .days { clip-path: inset(0 3px); }
-  .days i, .gaps i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
+  .segments { clip-path: inset(0 3px); }
+  .segments i, .gaps i { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--bg); }
   /* A gap between two blocks of work hours of a day: a day boundary cut to two ticks at the track's
      edges, so it leaves the labels clear. */
-  .days i.gap { background: linear-gradient(var(--bg) 1px, transparent 1px calc(100% - 1px), var(--bg) calc(100% - 1px)); }
+  .segments i.gap { background: linear-gradient(var(--bg) 1px, transparent 1px calc(100% - 1px), var(--bg) calc(100% - 1px)); }
   /* Over the empty part of the track, where the gaps to come matter most, a fainter line joins the
      ticks, which keep their full color. */
   .gaps i { background: linear-gradient(var(--bg) 2px, color-mix(in srgb, var(--bg) 30%, transparent) 2px calc(100% - 2px), var(--bg) calc(100% - 2px)); }
   /* The time that does not count: thin stripes, cut to the track's rounded ends; of the text's
      color over the empty part of the track, of the view's background over the fill. */
   .off-hours { position: absolute; inset: 0; border-radius: 3px; overflow: hidden; pointer-events: none; }
-  .off-hours.off-fill { --stripe: var(--vscode-foreground); opacity: .8; }
+  .off-hours.off-fill { --stripe: var(--vscode-foreground); opacity: .5; }
   .off-hours.on-fill { --stripe: var(--bg); opacity: .3; }
   /* One diagonal per 4 px tile, the tiles anchored to the window: every stripe falls on the pixels
      the same way, and the parts of one bar share the stripes. */
   .off-hours i { position: absolute; top: 0; bottom: 0; background: linear-gradient(-45deg, var(--stripe) .5px, transparent .5px calc(50% - .5px), var(--stripe) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px) calc(100% - .5px), var(--stripe) calc(100% - .5px)) 0 0 / 4px 4px fixed; }
-  .labels span { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; container: day / inline-size; }
+  .labels span { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; container: segment / inline-size; }
   .labels b { font-weight: normal; font-size: 9px; line-height: 1; opacity: .8; }
   .off-fill b { color: var(--vscode-foreground); }
   .on-fill b { color: var(--bg); }
-  /* A day too narrow for its label shows none. */
-  @container day (max-width: 15.98px) { .labels b { display: none; } }
+  /* On a hatched bar, the stripes have the text's color: the labels over the empty part of the
+     track go further, to the opposite of the view's background, pushed to white or black. */
+  .off-hours ~ .labels.off-fill b { color: var(--bg); filter: invert(1) contrast(4); }
+  /* A segment too narrow for its label shows none. */
+  @container segment (max-width: 15.98px) { .labels b { display: none; } }
   .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--vscode-foreground); }
   .err { color: var(--vscode-errorForeground); margin-bottom: 10px; }
   .foot { opacity: .6; font-size: .85em; }

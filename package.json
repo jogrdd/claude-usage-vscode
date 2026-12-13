@@ -566,7 +566,7 @@
           "enumItemLabels": [
             "Automatic"
           ],
-          "markdownDescription": "Time zone in which the days of `#claudeUsage.dayWeights#` start and end and the hours of `#claudeUsage.dayHours#` are read. It follows summer time by itself (except UTC). **Automatic**: the time zone VS Code shows times in; on a remote host, the host's until the view is opened once. A name that is not known counts as Automatic."
+          "markdownDescription": "Time zone in which the days of `#claudeUsage.dayWeights#` start and end and the hours of `#claudeUsage.dayHours#` are read, and of the hours on the session bar. It follows summer time by itself (except UTC). **Automatic**: the time zone VS Code shows times in; on a remote host, the host's until the view is opened once. A name that is not known counts as Automatic."
         },
         "claudeUsage.thresholdBase": {
           "order": 4,
