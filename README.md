@@ -21,7 +21,7 @@ grows at your pace, and the colors compare your usage with the share of your wee
 midnight to midnight in the time zone VS Code shows times in, as the Claude Usage view reports it once it has been
 opened, or in the one chosen in the `timeZone` list, such as `Europe/Paris`, or in a fixed offset such as `+01:00` typed
 in settings.json. In the Claude Usage view, the weekly bar is split into its days, each as wide as its share of the
-week, so you see which day the elapsed-time line is in.
+week, so you see which day the elapsed-time line is in; the 5-hour session bar is split into clock hours the same way.
 
 To count only your work hours, give each day its hours in `dayHours`, as blocks such as `09:00-12:30, 13:30-18:00`: the
 weekly elapsed time then grows only inside them and stands still in between. `Other days` applies to every day not

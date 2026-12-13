@@ -5,6 +5,7 @@ import {
   DAYS,
   daysTimeZone,
   effectiveWeights,
+  hourSegments,
   isTimeZone,
   outsideHours,
   weekCalendar,
@@ -498,6 +499,59 @@ describe('weightWindow with work hours', () => {
     // One hour more, and the window holds Monday 19 from 11:00 to 12:00.
     const longer = weekCalendar(byDay([1, 0, 0, 0, 0, 0, 0]), { 'Other days': '10-12' }, PARIS);
     assert.equal(weightWindow(reset, WEEK, longer, at('2026-10-22T12:00+02:00')).time, 100);
+  });
+});
+
+describe('hourSegments', () => {
+  /** The hours of the 5-hour window ending at `reset`: labels, rounded starts and widths. */
+  const hours = (reset: string, timeZone = PARIS) =>
+    hourSegments(at(reset) - 5 * 3600_000, at(reset), timeZone).map(({ label, start, width }) => [
+      label,
+      r2(start),
+      r2(width),
+    ]);
+
+  it('cuts the first and last hours of a session reset between two hours', () => {
+    assert.deepEqual(hours('2026-12-08T18:20+01:00'), [
+      ['13h', 0, 13.33],
+      ['14h', 13.33, 20],
+      ['15h', 33.33, 20],
+      ['16h', 53.33, 20],
+      ['17h', 73.33, 20],
+      ['18h', 93.33, 6.67],
+    ]);
+  });
+
+  it('gives five whole hours to a session reset on the hour', () => {
+    assert.deepEqual(hours('2026-12-08T18:00+01:00'), [
+      ['13h', 0, 20],
+      ['14h', 20, 20],
+      ['15h', 40, 20],
+      ['16h', 60, 20],
+      ['17h', 80, 20],
+    ]);
+  });
+
+  it('writes the hours with two digits across midnight', () => {
+    assert.deepEqual(
+      hours('2026-12-09T02:30+01:00').map(([label]) => label),
+      ['21h', '22h', '23h', '00h', '01h', '02h'],
+    );
+  });
+
+  it('starts the hours on the clock of a zone not whole hours from UTC', () => {
+    assert.deepEqual(hours('2026-12-08T12:00Z', 'Asia/Kolkata')[0], ['12h', 0, 10]);
+  });
+
+  it('skips or repeats the hour the clocks do', () => {
+    assert.deepEqual(
+      hours('2027-03-28T06:00+02:00').map(([label]) => label),
+      ['00h', '01h', '03h', '04h', '05h'],
+    );
+    assert.deepEqual(
+      hours('2026-10-25T04:00+01:00').map(([label]) => label),
+      ['00h', '01h', '02h', '02h', '03h'],
+    );
   });
 });
 

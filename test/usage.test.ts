@@ -170,11 +170,23 @@ describe('windowState', () => {
     );
   });
 
+  it('gives the 5-hour window its hour segments, in the time zone of the calendar', () => {
+    const data = { five_hour: { utilization: 10, resets_at: '2026-12-08T17:30Z' } };
+    const labels = (calendar: WeekCalendar) =>
+      windowState(FIVE_HOUR, data, null, false, undefined, calendar, NOW)?.segments?.map(
+        (s) => s.label,
+      );
+    assert.deepEqual(labels(CAL), ['12h', '13h', '14h', '15h', '16h', '17h']);
+    assert.deepEqual(labels(WEEKEND_HALF), ['13h', '14h', '15h', '16h', '17h', '18h']);
+    const unknown = { five_hour: { utilization: 10, resets_at: null } };
+    assert.equal(windowState(FIVE_HOUR, unknown, null, false, undefined, CAL, NOW)?.segments, null);
+  });
+
   it('gives the weekly window its day segments', () => {
     const data = { seven_day: { utilization: 10, resets_at: '2026-12-10T00:00+01:00' } };
     const st = windowState(SEVEN_DAY, data, null, false, undefined, WEEKEND_HALF, NOW);
     assert.deepEqual(
-      st?.days?.map((d) => d.label),
+      st?.segments?.map((d) => d.label),
       ['Th', 'Fr', 'Sa', 'Su', 'Mo', 'Tu', 'We'],
     );
   });
@@ -186,7 +198,7 @@ describe('windowState', () => {
     const st = windowState(SEVEN_DAY, data, null, false, undefined, { ...CAL, timeZone }, NOW);
     assert.equal(st?.time, 50);
     assert.deepEqual(
-      st?.days?.map((d) => d.label),
+      st?.segments?.map((d) => d.label),
       ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'],
     );
   });
@@ -204,7 +216,7 @@ describe('windowState', () => {
     assert.ok(st);
     assert.equal(st.time, null);
     assert.equal(st.remain, null);
-    assert.equal(st.days, null);
+    assert.equal(st.segments, null);
   });
 
   it("carries when the window's usage was read", () => {
@@ -235,7 +247,7 @@ describe('windowState', () => {
       time: null,
       remain: null,
       level: 'under',
-      days: null,
+      segments: null,
       offHours: [],
       fetch: null,
       resetPassed: true,
@@ -245,10 +257,10 @@ describe('windowState', () => {
 
   it('leaves the 5-hour window as it is, whatever the day weights', () => {
     const data = { five_hour: { utilization: 50, resets_at: inSeconds(3600) } };
-    const weighted = windowState(FIVE_HOUR, data, null, false, undefined, WEEKEND_HALF, NOW);
+    const calendar = { ...WEEKEND_HALF, timeZone: CAL.timeZone };
+    const weighted = windowState(FIVE_HOUR, data, null, false, undefined, calendar, NOW);
     assert.deepEqual(weighted, windowState(FIVE_HOUR, data, null, false, undefined, CAL, NOW));
     assert.equal(weighted?.time, 80);
-    assert.equal(weighted?.days, null);
   });
 });
 
@@ -344,7 +356,7 @@ describe('shownStates', () => {
     time: remain == null ? null : 50,
     remain,
     level: 'under',
-    days: null,
+    segments: null,
     offHours: [],
     fetch: null,
     resetPassed: false,

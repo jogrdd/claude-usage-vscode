@@ -1,5 +1,5 @@
-// Days of the week in a window: their weights, work hours and calendar, in a time zone. Pure: no
-// `vscode` import, so it can be unit-tested with plain Node.
+// Days of the week in a window: their weights, work hours and calendar, in a time zone; and the
+// clock hours of a window. Pure: no `vscode` import, so it can be unit-tested with plain Node.
 import { OTHER_DAYS, WHOLE_DAY, parseDayHours } from './dayHours.ts';
 import type { Block } from './dayHours.ts';
 
@@ -30,11 +30,16 @@ export interface WeekCalendar {
   timeZone: string;
 }
 
-/** One day of a window, as the view draws it on the window's bar: its share of the bar. */
-export interface DaySegment extends BarSpan {
-  label: (typeof LABELS)[number];
-  /** Where the gaps between two blocks of work hours of the day are on the bar, in %. */
+/** One day or hour of a window, as the view draws it on the window's bar: its share of the bar. */
+export interface BarSegment extends BarSpan {
+  label: string;
+  /** Where the gaps between two blocks of work hours of a day are on the bar, in %. */
   gaps: number[];
+}
+
+/** One day of a window. */
+export interface DaySegment extends BarSegment {
+  label: (typeof LABELS)[number];
 }
 
 /** A part of a window's bar. */
@@ -278,6 +283,28 @@ export function weightWindow(
     at += width;
   }
   return { time: Math.max(0, Math.min(100, (before / total) * 100)), days: segments };
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * The clock hours of `timeZone` the window [start, end) (epoch ms) overlaps, in time order, each
+ * labeled with the hour it starts at, such as "14h"; the first and last are cut to the window.
+ */
+export function hourSegments(start: number, end: number, timeZone: string): BarSegment[] {
+  const segments: BarSegment[] = [];
+  for (let t = start; t < end;) {
+    const local = t + offset(t, timeZone);
+    const next = Math.min(end, t + HOUR_MS - (local % HOUR_MS));
+    segments.push({
+      label: `${String(new Date(local).getUTCHours()).padStart(2, '0')}h`,
+      start: ((t - start) / (end - start)) * 100,
+      width: ((next - t) / (end - start)) * 100,
+      gaps: [],
+    });
+    t = next;
+  }
+  return segments;
 }
 
 /**

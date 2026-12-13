@@ -16,7 +16,7 @@ const session: WindowState = {
   time: 40.2,
   remain: 2 * 3600 + 13 * 60 + 20,
   level: 'warn',
-  days: null,
+  segments: null,
   offHours: [],
   fetch: FETCH,
   resetPassed: false,
@@ -30,7 +30,7 @@ const weekly: WindowState = {
   time: 55,
   remain: 354240,
   level: 'under',
-  days: null,
+  segments: null,
   offHours: [],
   fetch: FETCH,
   resetPassed: false,
@@ -430,7 +430,7 @@ describe('day segments of the weekly bar', () => {
     ['Tu', sixth],
     ['We', sixth],
   ]);
-  const withDays = (days: DaySegment[] | null) => ({ ...weekly, days });
+  const withDays = (days: DaySegment[] | null) => ({ ...weekly, segments: days });
   const detailed = (days: DaySegment[] | null) =>
     viewHtml(msg({ states: [null, withDays(days)] }), localTime);
   const compact = (days: DaySegment[] | null) =>
@@ -444,7 +444,7 @@ describe('day segments of the weekly bar', () => {
     '<span style="left:66.667%;width:16.667%"><b>Tu</b></span>' +
     '<span style="left:83.333%;width:16.667%"><b>We</b></span>';
   const boundaries =
-    '<div class="days">' +
+    '<div class="segments">' +
     '<i style="left:16.667%"></i><i style="left:33.333%"></i><i style="left:41.667%"></i>' +
     '<i style="left:50%"></i><i style="left:66.667%"></i><i style="left:83.333%"></i>' +
     '</div>';
@@ -504,7 +504,7 @@ describe('day segments of the weekly bar', () => {
     ]);
     days[5].gaps = [(100 * 52) / 54];
     const marks =
-      '<div class="days">' +
+      '<div class="segments">' +
       '<i style="left:18.519%"></i><i style="left:37.037%"></i><i style="left:55.556%"></i>' +
       '<i style="left:74.074%"></i><i style="left:92.593%"></i>' +
       '<i class="gap" style="left:96.296%"></i></div>';
@@ -518,11 +518,42 @@ describe('day segments of the weekly bar', () => {
     assert.ok(!detailed(weekEndingWednesday).includes('class="gap"'));
   });
 
-  it('draws no days without segments, as for the 5-hour window or an unknown reset time', () => {
+  it('draws no boundaries or labels without segments, as for an unknown reset time', () => {
     for (const html of [detailed(null), compact(null)]) {
-      assert.ok(!html.includes('class="days"'));
+      assert.ok(!html.includes('class="segments"'));
       assert.ok(!html.includes('class="labels'));
     }
+  });
+});
+
+describe('hour segments of the session bar', () => {
+  // A session from 13:30 to 18:30.
+  const hours = ['13h', '14h', '15h', '16h', '17h', '18h'].map((label, i) => ({
+    label,
+    start: i && i * 20 - 10,
+    width: i % 5 ? 20 : 10,
+    gaps: [],
+  }));
+
+  it('draws them as the days of the weekly bar, whatever the window, in both designs', () => {
+    const bar = (st: WindowState, design: ViewMessage['design']) =>
+      /<div class="track">.*?<div class="mark"/.exec(
+        viewHtml(msg({ design, states: [st] }), localTime),
+      )?.[0];
+    for (const design of ['detailed', 'compact'] as const) {
+      const drawn = bar({ ...session, segments: hours }, design);
+      assert.ok(drawn?.includes('<div class="segments"><i style="left:10%"></i>'), design);
+      const sameWeek = { ...weekly, used: session.used, level: session.level, segments: hours };
+      assert.equal(drawn, bar(sameWeek, design), design);
+    }
+  });
+
+  it('labels each with its hour in the detailed design only', () => {
+    const html = (design: ViewMessage['design']) =>
+      viewHtml(msg({ design, states: [{ ...session, segments: hours }, null] }), localTime);
+    assert.ok(html('detailed').includes('<span style="left:0%;width:10%"><b>13h</b></span>'));
+    assert.ok(html('detailed').includes('<span style="left:90%;width:10%"><b>18h</b></span>'));
+    assert.ok(!html('compact').includes('class="labels'));
   });
 });
 

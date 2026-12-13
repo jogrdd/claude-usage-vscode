@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Session bar split into clock hours, as the weekly bar is into days.
+
 ## [0.6.1] - 2026-12-13
 
 ### Fixed

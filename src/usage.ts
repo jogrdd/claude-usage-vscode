@@ -1,12 +1,12 @@
 // Pure display logic: no `vscode` import, so it can be unit-tested with plain Node.
-import { outsideHours, weightWindow } from './weekDays.ts';
-import type { BarSpan, DaySegment, WeekCalendar } from './weekDays.ts';
+import { hourSegments, outsideHours, weightWindow } from './weekDays.ts';
+import type { BarSegment, BarSpan, WeekCalendar } from './weekDays.ts';
 
 export interface WindowDef {
   key: 'five_hour' | 'seven_day';
   label: string;
   seconds: number;
-  /** Its elapsed time is weighted by day of the week, and its bar shows the days. */
+  /** Its elapsed time is weighted by day of the week, and its bar shows the days, not the hours. */
   byDay: boolean;
 }
 
@@ -71,8 +71,11 @@ export interface WindowState extends WindowDef {
   /** Seconds until reset, or null when unknown. */
   remain: number | null;
   level: Level;
-  /** The days of a window `byDay` on its bar; null for another window or an unknown reset time. */
-  days: DaySegment[] | null;
+  /**
+   * The days of a window `byDay` on its bar, the clock hours of another window; null for an
+   * unknown reset time.
+   */
+  segments: BarSegment[] | null;
   /**
    * The parts of the bar of a window not `byDay` that do not count, outside the work hours or on a
    * day that weighs 0; empty for a window `byDay` or an unknown reset time.
@@ -87,7 +90,7 @@ export interface WindowState extends WindowDef {
 /**
  * Build the display model for one window from the usage, when the window's usage was read and
  * whether its reset time had passed in the answer; `calendar` weights the days of a window
- * `byDay`. Null when the window has no usage, unless its reset time had passed: it then shows
+ * `byDay`, and gives the time zone of the days and hours. Null when the window has no usage, unless its reset time had passed: it then shows
  * without usage.
  */
 export function windowState(
@@ -108,7 +111,7 @@ export function windowState(
           time: null,
           remain: null,
           level: 'under',
-          days: null,
+          segments: null,
           offHours: [],
           fetch,
           resetPassed,
@@ -117,19 +120,21 @@ export function windowState(
   const used = Math.max(0, Math.min(100, Number(d.utilization)));
   let time: number | null = null;
   let remain: number | null = null;
-  let days: DaySegment[] | null = null;
+  let segments: BarSegment[] | null = null;
   let offHours: BarSpan[] = [];
   if (d.resets_at) {
     const reset = Date.parse(d.resets_at);
     remain = Math.max(0, (reset - now) / 1000);
-    if (w.byDay) ({ time, days } = weightWindow(reset, w.seconds, calendar, now));
+    if (w.byDay) ({ time, days: segments } = weightWindow(reset, w.seconds, calendar, now));
     else {
       time = Math.max(0, Math.min(100, (1 - remain / w.seconds) * 100));
-      offHours = outsideHours(reset - w.seconds * 1000, reset, calendar);
+      const start = reset - w.seconds * 1000;
+      segments = hourSegments(start, reset, calendar.timeZone);
+      offHours = outsideHours(start, reset, calendar);
     }
   }
   const level = levelFor(used, time, thresholds);
-  return { ...w, used, time, remain, level, days, offHours, fetch, resetPassed };
+  return { ...w, used, time, remain, level, segments, offHours, fetch, resetPassed };
 }
 
 /**
