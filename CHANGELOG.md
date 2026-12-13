@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
 ### Added
 
 - Session bar split into clock hours, as the weekly bar is into days.
@@ -121,7 +123,8 @@ First beta.
 - Options to hide the bar, the usage % or the elapsed time % in the status bar.
 - Choice of bar styles for the status bar.
 
-[unreleased]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.6.1...HEAD
+[unreleased]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jogrdd/claude-usage-vscode/compare/v0.4.1...v0.5.0
