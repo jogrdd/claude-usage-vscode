@@ -1,26 +1,8 @@
-# Everything not listed here ends up in the .vsix. The bundle in dist/ is self-contained.
-.devcontainer/**
-.github/**
-.vscode/**
-.vscode-test/**
-src/**
-scripts/**
-test/**
-out/**
-node_modules/**
-**/*.map
-**/*.ts
-.editorconfig
-.nvmrc
-.gitattributes
-.gitignore
-.prettierignore
-.prettierrc.json
-esbuild.mjs
-eslint.config.mjs
-tsconfig.json
-CONTRIBUTING.md
-*.vsix
-resources/icon.svg
-# The README links it from GitHub.
-resources/screenshot.png
+# Whitelist: only what the installed extension needs ends up in the .vsix. The bundle in dist/ is
+# self-contained; vsce always adds package.json and README.md.
+**
+!dist/*.js
+!resources/icon.png
+!resources/usage.svg
+!CHANGELOG.md
+!LICENSE
