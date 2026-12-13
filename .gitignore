@@ -1,8 +1,31 @@
-node_modules/
-dist/
-out/
-.vscode-test/
-*.vsix
+# Whitelist: ignore everything at the root, then allow what belongs in the repo.
+/*
+
+!/.devcontainer/
+!/.github/
+!/.vscode/
+!/resources/
+!/scripts/
+!/src/
+!/test/
+
+!/.editorconfig
+!/.gitattributes
+!/.gitignore
+!/.nvmrc
+!/.prettierignore
+!/.prettierrc.json
+!/.vscodeignore
+!/CHANGELOG.md
+!/CONTRIBUTING.md
+!/LICENSE
+!/README.md
+!/esbuild.mjs
+!/eslint.config.mjs
+!/package-lock.json
+!/package.json
+!/tsconfig.json
+
+# Still ignored inside the allowed folders.
 *.log
 .DS_Store
-docs/done/
