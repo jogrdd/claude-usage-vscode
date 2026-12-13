@@ -1,8 +1,10 @@
 // npm run package [-- --release] [-- --out <path>]: writes the .vsix without the test proxy
 // commands, then checks the manifest inside it. Without --release, the version is suffixed with
 // the build time, so installing the build never collides with a release or an earlier build in
-// VS Code's caches. package.json is swapped only while vsce runs, and restored even when vsce
-// fails or the run is stopped by Ctrl-C or SIGTERM.
+// VS Code's caches. With --release, the README's relative links point to the tag vX.Y.Z on GitHub
+// rather than to HEAD, so each published version keeps the images it was released with.
+// package.json is swapped only while vsce runs, and restored even when vsce fails or the run is
+// stopped by Ctrl-C or SIGTERM.
 
 import { spawn } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
@@ -48,9 +50,9 @@ async function readPackagedManifest(vsix: string): Promise<JsonObject> {
 }
 
 /** Runs vsce, killing it with the signal that aborts `stop`; resolves once it has exited. */
-function runVsce(out: string, stop: AbortSignal): Promise<{ ok: boolean }> {
+function runVsce(args: string[], stop: AbortSignal): Promise<{ ok: boolean }> {
   const vsce = join(root, 'node_modules', '@vscode', 'vsce', 'vsce');
-  const child = spawn(process.execPath, [vsce, 'package', '--no-dependencies', '--out', out], {
+  const child = spawn(process.execPath, [vsce, 'package', ...args], {
     cwd: root,
     stdio: 'inherit',
   });
@@ -84,6 +86,8 @@ const source = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as J
 const version = values.release ? source.version : devVersion(source.version, new Date());
 const target = withVersion(source, version);
 const out = resolvePath(root, values.out ?? `${source.name}-${version}.vsix`);
+const vsceArgs = ['--no-dependencies', '--out', out];
+if (values.release) vsceArgs.push('--githubBranch', `v${version}`);
 
 rmSync(out, { force: true });
 let packaging: SwapOutcome<{ ok: boolean }>;
@@ -91,7 +95,7 @@ try {
   packaging = await withSwappedManifest(
     root,
     `${JSON.stringify(withoutTestProxy(target), null, 2)}\n`,
-    (stop) => runVsce(out, stop),
+    (stop) => runVsce(vsceArgs, stop),
   );
 } catch (error) {
   fail([error instanceof Error ? error.message : String(error)], out);
