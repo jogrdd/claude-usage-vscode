@@ -95,7 +95,7 @@ const onFill = (cls: string, inner: string, fill: number): string =>
  * its width.
  */
 function segments({ segments, used }: WindowState, labels: boolean): string {
-  if (!segments) return '';
+  if (!segments?.length) return '';
   const fill = used ?? 0;
   const bounds = segments.slice(1).map((s) => `<i style="left:${pct(s.start)}"></i>`);
   const gaps = segments.flatMap((s) =>

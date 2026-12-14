@@ -255,6 +255,27 @@ describe('windowState', () => {
     assert.equal(windowState(SEVEN_DAY, null, fetch, true, undefined, CAL, NOW)?.used, null);
   });
 
+  it('shows a week where every day weighs 0 as fully elapsed, never ahead, and hatches the session', () => {
+    const zeros = weekCalendar(
+      { Monday: 0, Tuesday: 0, Wednesday: 0, Thursday: 0, Friday: 0, Saturday: 0, Sunday: 0 },
+      undefined,
+      'Europe/Paris',
+    );
+    const now = Date.parse('2026-12-21T10:00+01:00');
+    const data = {
+      five_hour: { utilization: 40, resets_at: '2026-12-21T14:00+01:00' },
+      seven_day: { utilization: 100, resets_at: '2026-12-28T00:00+01:00' },
+    };
+    const week = windowState(SEVEN_DAY, data, null, false, DEFAULT_THRESHOLDS, zeros, now);
+    assert.equal(week?.time, 100);
+    assert.equal(week?.used, 100);
+    assert.equal(week?.level, 'under');
+    assert.deepEqual(week?.segments, []);
+    const session = windowState(FIVE_HOUR, data, null, false, DEFAULT_THRESHOLDS, zeros, now);
+    assert.deepEqual(session?.offHours, [{ start: 0, width: 100 }]);
+    assert.equal(Math.round(session?.time ?? -1), 20);
+  });
+
   it('leaves the 5-hour window as it is, whatever the day weights', () => {
     const data = { five_hour: { utilization: 50, resets_at: inSeconds(3600) } };
     const calendar = { ...WEEKEND_HALF, timeZone: CAL.timeZone };

@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import {
   DAYS,
   daysTimeZone,
-  effectiveWeights,
   hourSegments,
   isTimeZone,
   outsideHours,
@@ -47,7 +46,10 @@ function declared(name: string): { default: object; enum?: string[]; enumItemLab
   return pkg.contributes.configuration.properties[name];
 }
 
-describe('effectiveWeights', () => {
+describe('weights of the calendar', () => {
+  /** The weight of each day, Monday first, from the setting's value. */
+  const effectiveWeights = (raw: unknown) => weekCalendar(raw, undefined, 'UTC').weights;
+
   it('names the days as the setting declares them in package.json', () => {
     const setting = declared('claudeUsage.dayWeights');
     assert.deepEqual(Object.keys(setting.default), [...DAYS]);
@@ -85,11 +87,9 @@ describe('effectiveWeights', () => {
     for (const raw of [undefined, null, 'x', 3]) assert.deepEqual(effectiveWeights(raw), EVEN);
   });
 
-  it('weighs every day 1 when every day weighs 0', () => {
+  it('keeps every day at 0 when every day weighs 0', () => {
     const zeros = Object.fromEntries(DAYS.map((d) => [d, 0]));
-    assert.deepEqual(effectiveWeights(zeros), EVEN);
-    const weights = effectiveWeights(zeros);
-    assert.equal(elapsed(weights, '2026-12-10T00:00+01:00', '2026-12-06T12:00+01:00'), 50);
+    assert.deepEqual(effectiveWeights(zeros), [0, 0, 0, 0, 0, 0, 0]);
   });
 });
 
@@ -219,6 +219,14 @@ describe('weightWindow', () => {
     );
   });
 
+  it('is 100 % from the start, with no segment, when every day weighs 0', () => {
+    const zeros = [0, 0, 0, 0, 0, 0, 0];
+    const reset = '2026-12-10T00:00+01:00';
+    for (const now of ['2026-12-03T00:00+01:00', '2026-12-06T12:00+01:00', reset])
+      assert.equal(elapsed(zeros, reset, now), 100, now);
+    assert.deepEqual(segments(zeros, reset), []);
+  });
+
   it('is the plain elapsed time with even weights, in seven equal segments', () => {
     const reset = '2026-12-10T00:00+01:00';
     assert.equal(elapsed(EVEN, reset, '2026-12-06T12:00+01:00'), 50);
@@ -342,10 +350,10 @@ describe('weekCalendar', () => {
     );
   });
 
-  it('weighs every day 1 when every day weighs 0, keeping the hours', () => {
+  it('keeps every day at 0 when every day weighs 0, with its hours', () => {
     const c = weekCalendar(byDay([0, 0, 0, 0, 0, 0, 0]), REFERENCE_HOURS, PARIS);
-    assert.deepEqual(c, weekCalendar(undefined, REFERENCE_HOURS, PARIS));
-    assert.deepEqual(c.weights, EVEN);
+    assert.deepEqual(c.weights, [0, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(c.hours, weekCalendar(undefined, REFERENCE_HOURS, PARIS).hours);
   });
 
   it('weighs the window as whole days with the default hours, with none or an empty object', () => {
@@ -488,13 +496,13 @@ describe('weightWindow with work hours', () => {
     });
   });
 
-  it('has nothing to count, a known limit, when all the hours of the week fall in the hour lost at the end of summer time', () => {
+  it('is 100 % when all the hours of the week fall in the hour lost at the end of summer time', () => {
     // Only Monday 10:00–11:00 counts, and the week ending Monday 26 October 2026 at 10:00 lasts
     // 167 wall-clock hours: it starts on Monday 19 at 11:00, so it holds neither Monday's hour.
     const monday = weekCalendar(byDay([1, 0, 0, 0, 0, 0, 0]), { 'Other days': '10-11' }, PARIS);
     const reset = at('2026-10-26T10:00+01:00');
     const window = weightWindow(reset, WEEK, monday, at('2026-10-22T12:00+02:00'));
-    assert.ok(Number.isNaN(window.time));
+    assert.equal(window.time, 100);
     assert.deepEqual(window.days, []);
     // One hour more, and the window holds Monday 19 from 11:00 to 12:00.
     const longer = weekCalendar(byDay([1, 0, 0, 0, 0, 0, 0]), { 'Other days': '10-12' }, PARIS);
@@ -599,11 +607,13 @@ describe('outsideHours', () => {
     assert.deepEqual(spans('2026-12-11T16:00+01:00', OFFICE, halfFriday), [[40, 60]]);
   });
 
-  it('gives nothing with the default hours, or on a working day when every day weighs 0', () => {
+  it('gives nothing with the default hours', () => {
     assert.deepEqual(spans('2026-12-08T16:00+01:00', declared('claudeUsage.dayHours').default), []);
     assert.deepEqual(spans('2026-12-08T16:00+01:00', undefined), []);
-    // Every day weighs 1 instead: a Sunday session inside the hours leaves nothing out.
+  });
+
+  it('gives the whole window when every day weighs 0, even inside the hours', () => {
     const none = byDay([0, 0, 0, 0, 0, 0, 0]);
-    assert.deepEqual(spans('2026-12-13T10:00+01:00', OFFICE, none), []);
+    assert.deepEqual(spans('2026-12-08T10:00+01:00', OFFICE, none), [[0, 100]]);
   });
 });
