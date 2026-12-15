@@ -524,6 +524,13 @@ describe('day segments of the weekly bar', () => {
       assert.ok(!html.includes('class="labels'));
     }
   });
+
+  it('draws no boundaries or labels for a week where no day counts', () => {
+    for (const html of [detailed([]), compact([])]) {
+      assert.ok(!html.includes('class="segments"'));
+      assert.ok(!html.includes('class="labels'));
+    }
+  });
 });
 
 describe('hour segments of the session bar', () => {

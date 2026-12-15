@@ -19,6 +19,7 @@ import {
   statusText,
   textBar,
   windowState,
+  withoutPastExceptions,
 } from '../src/usage.ts';
 import { WHOLE_DAY } from '../src/dayHours.ts';
 import { daysTimeZone, weekCalendar } from '../src/weekDays.ts';
@@ -40,11 +41,17 @@ function whole() {
   return Array.from({ length: 7 }, () => WHOLE_DAY);
 }
 /** Every day weighs the same: the weekly elapsed time grows evenly. */
-const CAL: WeekCalendar = { weights: [1, 1, 1, 1, 1, 1, 1], hours: whole(), timeZone: 'UTC' };
+const CAL: WeekCalendar = {
+  weights: [1, 1, 1, 1, 1, 1, 1],
+  hours: whole(),
+  exceptions: [],
+  timeZone: 'UTC',
+};
 /** Weight 1, except Saturday and Sunday 0.5, in Paris. */
 const WEEKEND_HALF: WeekCalendar = {
   weights: [1, 1, 1, 1, 1, 0.5, 0.5],
   hours: whole(),
+  exceptions: [],
   timeZone: 'Europe/Paris',
 };
 
@@ -140,15 +147,23 @@ describe('windowState', () => {
     const now = Date.parse('2026-12-11T12:00+01:00');
     const state = (calendar: WeekCalendar) =>
       windowState(SEVEN_DAY, data, null, false, DEFAULT_THRESHOLDS, calendar, now);
-    const worked = state(weekCalendar({ Sunday: 0 }, hours, 'Europe/Paris'));
+    const worked = state(weekCalendar({ Sunday: 0 }, hours, undefined, 'Europe/Paris'));
     assert.equal(Math.round((worked?.time ?? -1) * 100) / 100, 81.48);
     assert.equal(worked?.level, 'warn');
-    assert.equal(state(weekCalendar(undefined, undefined, 'Europe/Paris'))?.level, 'bad');
+    assert.equal(
+      state(weekCalendar(undefined, undefined, undefined, 'Europe/Paris'))?.level,
+      'bad',
+    );
   });
 
   it('gives the 5-hour window its time outside the work hours, leaving its numbers as they are', () => {
-    const office = weekCalendar(undefined, { 'Other days': '08:00-18:00' }, 'Europe/Paris');
-    const whole = weekCalendar(undefined, undefined, 'Europe/Paris');
+    const office = weekCalendar(
+      undefined,
+      { 'Other days': '08:00-18:00' },
+      undefined,
+      'Europe/Paris',
+    );
+    const whole = weekCalendar(undefined, undefined, undefined, 'Europe/Paris');
     const now = Date.parse('2026-12-08T17:00+01:00');
     // A session from 16:00 to 21:00: 18:00 to 21:00 is outside the hours.
     const data = { five_hour: { utilization: 50, resets_at: '2026-12-08T21:00+01:00' } };
@@ -255,6 +270,37 @@ describe('windowState', () => {
     assert.equal(windowState(SEVEN_DAY, null, fetch, true, undefined, CAL, NOW)?.used, null);
   });
 
+  it('shows a week where nothing counts as fully elapsed, never ahead, and hatches the session', () => {
+    const zeros = {
+      Monday: 0,
+      Tuesday: 0,
+      Wednesday: 0,
+      Thursday: 0,
+      Friday: 0,
+      Saturday: 0,
+      Sunday: 0,
+    };
+    const calendars = [
+      weekCalendar(zeros, undefined, undefined, 'Europe/Paris'),
+      weekCalendar(undefined, undefined, { '2026-12-21..2027-01-03': '0' }, 'Europe/Paris'),
+    ];
+    const now = Date.parse('2026-12-21T10:00+01:00');
+    const data = {
+      five_hour: { utilization: 40, resets_at: '2026-12-21T14:00+01:00' },
+      seven_day: { utilization: 100, resets_at: '2026-12-28T00:00+01:00' },
+    };
+    for (const calendar of calendars) {
+      const week = windowState(SEVEN_DAY, data, null, false, DEFAULT_THRESHOLDS, calendar, now);
+      assert.equal(week?.time, 100);
+      assert.equal(week?.used, 100);
+      assert.equal(week?.level, 'under');
+      assert.deepEqual(week?.segments, []);
+      const session = windowState(FIVE_HOUR, data, null, false, DEFAULT_THRESHOLDS, calendar, now);
+      assert.deepEqual(session?.offHours, [{ start: 0, width: 100 }]);
+      assert.equal(Math.round(session?.time ?? -1), 20);
+    }
+  });
+
   it('leaves the 5-hour window as it is, whatever the day weights', () => {
     const data = { five_hour: { utilization: 50, resets_at: inSeconds(3600) } };
     const calendar = { ...WEEKEND_HALF, timeZone: CAL.timeZone };
@@ -315,6 +361,73 @@ describe('levelFor', () => {
     const t: Thresholds = { yellow: 20, red: 10, base: 'total' };
     assert.equal(levelFor(65, 50, t), 'ok');
     assert.equal(levelFor(75, 50, t), 'bad');
+  });
+});
+
+describe('removal of past date exceptions', () => {
+  const PARIS = 'Europe/Paris';
+  /** Usage whose weekly window resets at `week` and session at `session`, both local to Paris. */
+  const usage = (week: string | null, session?: string): UsageData => ({
+    five_hour: session
+      ? { utilization: 10, resets_at: `${session}+01:00` }
+      : { utilization: 0, resets_at: null },
+    seven_day: { utilization: 20, resets_at: week && `${week}+01:00` },
+  });
+  /** The items of `raw` left at `now` (local to Paris) with this usage, dates read in `zone`. */
+  const left = (raw: Record<string, string>, data: UsageData | null, now: string, zone = PARIS) =>
+    Object.keys(withoutPastExceptions(raw, data, Date.parse(`${now}+01:00`), zone) ?? raw);
+  const ROW = { '2026-12-27': '0' };
+
+  it('keeps a row until the next weekly window is known after its date', () => {
+    assert.deepEqual(left(ROW, usage('2026-12-28T00:00'), '2026-12-27T23:00'), ['2026-12-27']);
+    // The reset has passed, and the usage is not updated yet.
+    assert.deepEqual(left(ROW, usage('2026-12-28T00:00'), '2026-12-28T00:30'), ['2026-12-27']);
+    assert.deepEqual(left(ROW, usage('2027-01-04T00:00'), '2026-12-28T00:30'), []);
+    // The week starts on 27 December at 23:00 in UTC, so the row's date is still in use there.
+    assert.deepEqual(left(ROW, usage('2027-01-04T00:00'), '2026-12-28T00:30', 'UTC'), [
+      '2026-12-27',
+    ]);
+  });
+
+  it('keeps a row while the running session started on its date', () => {
+    const data = usage('2027-01-04T00:00', '2026-12-28T03:00');
+    assert.deepEqual(left(ROW, data, '2026-12-28T01:00'), ['2026-12-27']);
+    assert.deepEqual(left(ROW, data, '2026-12-28T02:59'), ['2026-12-27']);
+    assert.deepEqual(left(ROW, data, '2026-12-28T03:00'), []);
+  });
+
+  it('keeps a row on the date a weekly window starts, during that window', () => {
+    const row = { '2026-12-28': '0' };
+    assert.deepEqual(left(row, usage('2027-01-04T10:00'), '2026-12-30T12:00'), ['2026-12-28']);
+    assert.deepEqual(left(row, usage('2027-01-11T10:00'), '2027-01-05T12:00'), []);
+  });
+
+  it('keeps a range whole until the window after its last date', () => {
+    const range = { '2026-12-21..2027-01-03': '0' };
+    assert.deepEqual(left(range, usage('2027-01-04T00:00'), '2026-12-30T12:00'), [
+      '2026-12-21..2027-01-03',
+    ]);
+    assert.deepEqual(left(range, usage('2027-01-11T00:00'), '2027-01-05T12:00'), []);
+  });
+
+  it('removes nothing while the weekly reset is unknown', () => {
+    const now = '2026-12-28T01:00';
+    assert.deepEqual(left(ROW, null, now), ['2026-12-27']);
+    assert.deepEqual(left(ROW, {}, now), ['2026-12-27']);
+    assert.deepEqual(left(ROW, usage(null), now), ['2026-12-27']);
+    const reset = { seven_day: { utilization: 20, resets_at: 'soon' } };
+    assert.deepEqual(left(ROW, reset, now), ['2026-12-27']);
+    // The session alone does not tell where the week stands.
+    const sessionOnly = { five_hour: { utilization: 10, resets_at: '2026-12-28T03:00+01:00' } };
+    assert.deepEqual(left(ROW, sessionOnly, now), ['2026-12-27']);
+  });
+
+  it('never removes a row not over yet, even with a weekly reset more than a week ahead', () => {
+    const today = { '2026-12-27': '0', '2027-03-01': '0' };
+    assert.deepEqual(left(today, usage('2027-01-20T00:00'), '2026-12-27T12:00'), [
+      '2026-12-27',
+      '2027-03-01',
+    ]);
   });
 });
 

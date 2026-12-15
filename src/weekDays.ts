@@ -1,7 +1,10 @@
-// Days of the week in a window: their weights, work hours and calendar, in a time zone; and the
-// clock hours of a window. Pure: no `vscode` import, so it can be unit-tested with plain Node.
+// Days of the week in a window: their weights, work hours, date exceptions and calendar, in a
+// time zone; and the clock hours of a window. Pure: no `vscode` import, so it can be unit-tested
+// with plain Node.
 import { OTHER_DAYS, WHOLE_DAY, parseDayHours } from './dayHours.ts';
 import type { Block } from './dayHours.ts';
+import { dateExceptions, exceptionOn } from './dateExceptions.ts';
+import type { DateException } from './dateExceptions.ts';
 
 /** The days of the week, Monday first, as the `claudeUsage.dayWeights` setting names them. */
 export const DAYS = [
@@ -19,13 +22,15 @@ const LABELS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
 
 /**
  * What the days of a window are weighted with, every fallback of the settings applied (see
- * weekCalendar): every day has work hours, and one day at least weighs more than 0.
+ * weekCalendar): every day has a weight and work hours.
  */
 export interface WeekCalendar {
   /** Weight of each day of the week, Monday first. */
   weights: readonly number[];
   /** Work hours of each day of the week, Monday first: merged blocks, in time order, never none. */
   hours: readonly (readonly Block[])[];
+  /** Dates whose weight or hours replace those of their day of the week, in order of precedence. */
+  exceptions: readonly DateException[];
   /** Time zone the days start and end in, a name Intl.DateTimeFormat accepts. */
   timeZone: string;
 }
@@ -49,18 +54,6 @@ export interface BarSpan {
   /** Its length, in %. */
   width: number;
 }
-
-/**
- * The weight of each day of the week, Monday first, from the setting's value: a day whose value
- * is missing, not a finite number or negative weighs 1. When every day weighs 0, every day
- * weighs 1.
- */
-export function effectiveWeights(raw: unknown): number[] {
-  // With no hours setting every day is whole, so only the weights' own fallback can apply.
-  return [...weekCalendar(raw, undefined, 'UTC').weights];
-}
-
-const EVEN: readonly number[] = DAYS.map(() => 1);
 
 /** The value of a key of a setting, if the setting is an object. */
 const entry = (raw: unknown, key: string): unknown =>
@@ -90,18 +83,19 @@ const dayHours = (raw: unknown): (readonly Block[])[] => {
 };
 
 /**
- * The calendar of the settings `claudeUsage.dayWeights` (`rawWeights`) and
- * `claudeUsage.dayHours` (`rawHours`), in `timeZone`. When every day weighs 0, every day weighs 1.
+ * The calendar of the settings `claudeUsage.dayWeights` (`rawWeights`), `claudeUsage.dayHours`
+ * (`rawHours`) and `claudeUsage.dateExceptions` (`rawExceptions`), in `timeZone`.
  */
 export function weekCalendar(
   rawWeights: unknown,
   rawHours: unknown,
+  rawExceptions: unknown,
   timeZone: string,
 ): WeekCalendar {
-  const weights = dayWeights(rawWeights);
   return {
-    weights: weights.some((w) => w > 0) ? weights : EVEN,
+    weights: dayWeights(rawWeights),
     hours: dayHours(rawHours),
+    exceptions: dateExceptions(rawExceptions),
     timeZone,
   };
 }
@@ -163,10 +157,10 @@ function wallClock(t: number, timeZone: string): number {
 }
 
 /** The local date of `t`, as epoch ms of that date's midnight in UTC. */
-const localDate = (t: number, timeZone: string): number => {
+export function localDate(t: number, timeZone: string): number {
   const w = wallClock(t, timeZone);
   return w - (((w % DAY_MS) + DAY_MS) % DAY_MS);
-};
+}
 
 /** The zone's offset from UTC at `t`, in ms. */
 const offset = (t: number, timeZone: string): number =>
@@ -207,10 +201,15 @@ interface Piece {
 interface CalendarDay {
   /** Day of the week, 0 = Monday. */
   weekday: number;
+  /** Its weight: that of the date exceptions that cover it, else of its day of the week. */
+  weight: number;
   pieces: Piece[];
 }
 
-/** The calendar days the window [start, end) overlaps, in time order. */
+/**
+ * The calendar days the window [start, end) overlaps, in time order, each with the weight and
+ * hours of its date: those the date exceptions give it, else those of its day of the week.
+ */
 function calendarDays(start: number, end: number, calendar: WeekCalendar): CalendarDay[] {
   const { timeZone } = calendar;
   const days: CalendarDay[] = [];
@@ -220,10 +219,12 @@ function calendarDays(start: number, end: number, calendar: WeekCalendar): Calen
     date += DAY_MS
   ) {
     const weekday = (new Date(date).getUTCDay() + 6) % 7;
-    const weight = calendar.weights[weekday];
+    const own = exceptionOn(calendar.exceptions, date);
+    const weight = own.weight ?? calendar.weights[weekday];
     days.push({
       weekday,
-      pieces: calendar.hours[weekday].map((b) => ({
+      weight,
+      pieces: (own.hours ?? calendar.hours[weekday]).map((b) => ({
         from: localInstant(date, b.from, timeZone),
         to: localInstant(date, b.to, timeZone),
         value: weight * ((b.to - b.from) / 1440),
@@ -237,7 +238,7 @@ function calendarDays(start: number, end: number, calendar: WeekCalendar): Calen
 export interface WeightedWindow {
   /** Weighted elapsed time, 0–100. */
   time: number;
-  /** One segment per day that weighs more than 0, in time order. */
+  /** One segment per day that counts in the window, in time order. */
   days: DaySegment[];
 }
 
@@ -246,7 +247,8 @@ export interface WeightedWindow {
  * contributes its day's weight times its wall-clock length, spread evenly over its real instants.
  * The elapsed time is the share of all contributions that lies before `now`, so it stands still
  * between blocks and during a day that weighs 0; with every day whole and of equal weight, it is
- * the plain elapsed time.
+ * the plain elapsed time. When nothing in the window counts, it is 100 % from the start, with no
+ * segment: the usage can never be ahead of it.
  */
 export function weightWindow(
   reset: number,
@@ -265,10 +267,10 @@ export function weightWindow(
     );
   };
   const sum = (pieces: Piece[], t: number) => pieces.reduce((s, p) => s + share(p, t), 0);
-  // Every day of the calendar has hours and one weighs more than 0, but a window that loses an
-  // hour to the end of summer time misses the hour after the reset's: with all the hours of the
-  // week in it, the total is 0 and the elapsed time NaN, a limit accepted as too contrived.
+  // Nothing counts when every day weighs 0, or when all the hours of the week fall in the hour
+  // a window loses to the end of summer time: that hour comes after the reset's.
   const total = days.reduce((s, d) => s + sum(d.pieces, reset), 0);
+  if (total === 0) return { time: 100, days: [] };
   const before = days.reduce((s, d) => s + sum(d.pieces, now), 0);
   const segments: DaySegment[] = [];
   let at = 0;
@@ -322,8 +324,8 @@ export function outsideHours(start: number, end: number, calendar: WeekCalendar)
       });
   };
   let at = start;
-  for (const { weekday, pieces } of calendarDays(start, end, calendar)) {
-    if (calendar.weights[weekday] === 0) continue;
+  for (const { weight, pieces } of calendarDays(start, end, calendar)) {
+    if (weight === 0) continue;
     for (const p of pieces) {
       // A block with no real instants, where the clocks jump, leaves no time out.
       if (p.to === p.from || p.to <= at || p.from >= end) continue;
