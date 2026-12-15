@@ -275,11 +275,12 @@ function thresholds(): Thresholds {
   };
 }
 
-/** The day weights and work hours, in the time zone the settings or the view give. */
+/** The day weights, hours and date exceptions, in the time zone the settings or the view give. */
 function calendar(): WeekCalendar {
   return weekCalendar(
     cfg('dayWeights'),
     cfg('dayHours'),
+    cfg('dateExceptions'),
     daysTimeZone(
       cfg('timeZone'),
       ctx.globalState.get(REPORTED_ZONE_KEY),

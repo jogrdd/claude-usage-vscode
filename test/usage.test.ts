@@ -40,11 +40,17 @@ function whole() {
   return Array.from({ length: 7 }, () => WHOLE_DAY);
 }
 /** Every day weighs the same: the weekly elapsed time grows evenly. */
-const CAL: WeekCalendar = { weights: [1, 1, 1, 1, 1, 1, 1], hours: whole(), timeZone: 'UTC' };
+const CAL: WeekCalendar = {
+  weights: [1, 1, 1, 1, 1, 1, 1],
+  hours: whole(),
+  exceptions: [],
+  timeZone: 'UTC',
+};
 /** Weight 1, except Saturday and Sunday 0.5, in Paris. */
 const WEEKEND_HALF: WeekCalendar = {
   weights: [1, 1, 1, 1, 1, 0.5, 0.5],
   hours: whole(),
+  exceptions: [],
   timeZone: 'Europe/Paris',
 };
 
@@ -140,15 +146,23 @@ describe('windowState', () => {
     const now = Date.parse('2026-12-11T12:00+01:00');
     const state = (calendar: WeekCalendar) =>
       windowState(SEVEN_DAY, data, null, false, DEFAULT_THRESHOLDS, calendar, now);
-    const worked = state(weekCalendar({ Sunday: 0 }, hours, 'Europe/Paris'));
+    const worked = state(weekCalendar({ Sunday: 0 }, hours, undefined, 'Europe/Paris'));
     assert.equal(Math.round((worked?.time ?? -1) * 100) / 100, 81.48);
     assert.equal(worked?.level, 'warn');
-    assert.equal(state(weekCalendar(undefined, undefined, 'Europe/Paris'))?.level, 'bad');
+    assert.equal(
+      state(weekCalendar(undefined, undefined, undefined, 'Europe/Paris'))?.level,
+      'bad',
+    );
   });
 
   it('gives the 5-hour window its time outside the work hours, leaving its numbers as they are', () => {
-    const office = weekCalendar(undefined, { 'Other days': '08:00-18:00' }, 'Europe/Paris');
-    const whole = weekCalendar(undefined, undefined, 'Europe/Paris');
+    const office = weekCalendar(
+      undefined,
+      { 'Other days': '08:00-18:00' },
+      undefined,
+      'Europe/Paris',
+    );
+    const whole = weekCalendar(undefined, undefined, undefined, 'Europe/Paris');
     const now = Date.parse('2026-12-08T17:00+01:00');
     // A session from 16:00 to 21:00: 18:00 to 21:00 is outside the hours.
     const data = { five_hour: { utilization: 50, resets_at: '2026-12-08T21:00+01:00' } };
@@ -255,25 +269,35 @@ describe('windowState', () => {
     assert.equal(windowState(SEVEN_DAY, null, fetch, true, undefined, CAL, NOW)?.used, null);
   });
 
-  it('shows a week where every day weighs 0 as fully elapsed, never ahead, and hatches the session', () => {
-    const zeros = weekCalendar(
-      { Monday: 0, Tuesday: 0, Wednesday: 0, Thursday: 0, Friday: 0, Saturday: 0, Sunday: 0 },
-      undefined,
-      'Europe/Paris',
-    );
+  it('shows a week where nothing counts as fully elapsed, never ahead, and hatches the session', () => {
+    const zeros = {
+      Monday: 0,
+      Tuesday: 0,
+      Wednesday: 0,
+      Thursday: 0,
+      Friday: 0,
+      Saturday: 0,
+      Sunday: 0,
+    };
+    const calendars = [
+      weekCalendar(zeros, undefined, undefined, 'Europe/Paris'),
+      weekCalendar(undefined, undefined, { '2026-12-21..2027-01-03': '0' }, 'Europe/Paris'),
+    ];
     const now = Date.parse('2026-12-21T10:00+01:00');
     const data = {
       five_hour: { utilization: 40, resets_at: '2026-12-21T14:00+01:00' },
       seven_day: { utilization: 100, resets_at: '2026-12-28T00:00+01:00' },
     };
-    const week = windowState(SEVEN_DAY, data, null, false, DEFAULT_THRESHOLDS, zeros, now);
-    assert.equal(week?.time, 100);
-    assert.equal(week?.used, 100);
-    assert.equal(week?.level, 'under');
-    assert.deepEqual(week?.segments, []);
-    const session = windowState(FIVE_HOUR, data, null, false, DEFAULT_THRESHOLDS, zeros, now);
-    assert.deepEqual(session?.offHours, [{ start: 0, width: 100 }]);
-    assert.equal(Math.round(session?.time ?? -1), 20);
+    for (const calendar of calendars) {
+      const week = windowState(SEVEN_DAY, data, null, false, DEFAULT_THRESHOLDS, calendar, now);
+      assert.equal(week?.time, 100);
+      assert.equal(week?.used, 100);
+      assert.equal(week?.level, 'under');
+      assert.deepEqual(week?.segments, []);
+      const session = windowState(FIVE_HOUR, data, null, false, DEFAULT_THRESHOLDS, calendar, now);
+      assert.deepEqual(session?.offHours, [{ start: 0, width: 100 }]);
+      assert.equal(Math.round(session?.time ?? -1), 20);
+    }
   });
 
   it('leaves the 5-hour window as it is, whatever the day weights', () => {

@@ -41,12 +41,13 @@ const START = `(?:${hours(0, 23)})${MINUTES}`;
 const END = `(?:${START}|24(?::00)?)`;
 
 /**
- * A whole value: one block or more separated by commas, each block written once in the
- * expression. The lookahead after a comma keeps a trailing comma out.
+ * One block or more separated by commas, up to the end of the value, each block written once in
+ * the expression; not anchored at the start. The lookahead after a comma keeps a trailing comma
+ * out.
  */
-const list = (block: string): string => `^(?:${block}(?: *, *(?=\\d)|$))+$`;
+const list = (block: string): string => `(?:${block}(?: *, *(?=\\d)|$))+$`;
 
-const FORMAT = new RegExp(list(`${START} *- *${END}`));
+const FORMAT = new RegExp(`^${list(`${START} *- *${END}`)}`);
 const TIME = /(\d+)(?::(\d+))?/g;
 
 /**
@@ -74,14 +75,19 @@ export function parseDayHours(value: unknown): Block[] | null {
 }
 
 /**
- * The pattern the Settings editor checks a value with: the format `parseDayHours` accepts, with
- * no block whose end hour is before its start hour. Minutes play no part in that check:
- * `08:40-08:10` passes.
+ * The pattern the Settings editor checks the hours that end a value with, not anchored at their
+ * start: the format `parseDayHours` accepts, with no block whose end hour is before its start
+ * hour. Minutes play no part in that check: `08:40-08:10` passes.
  */
-export function dayHoursPattern(): string {
+export function hoursListPattern(): string {
   const ordered = Array.from(
     { length: 24 },
     (_, h) => `${hours(h, h)}${MINUTES} *- *(?:${hours(h, 23)})`,
   ).join('|');
   return list(`(?:(?:${ordered})${MINUTES}|${START} *- *24(?::00)?)`);
+}
+
+/** The pattern the Settings editor checks a whole value of `claudeUsage.dayHours` with. */
+export function dayHoursPattern(): string {
+  return `^${hoursListPattern()}`;
 }
