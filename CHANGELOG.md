@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Dates and date ranges with their own weight and work hours, such as holidays.
+
+### Changed
+
+- A week where nothing counts shows as fully elapsed, instead of as an even week.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added

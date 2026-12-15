@@ -32,6 +32,16 @@ the 5-hour session bar hatches its time that does not count, outside your hours 
 the session you can still use today; its numbers stay those of the whole 5 hours. Hours can be combined with weights
 other than `0` and `1`, each block then counting its day's weight times its length, but together they can be confusing.
 
+For a day off, a half day or holidays, add rows to `dateExceptions` instead of changing your week. Each row is a date
+such as `2026-12-24` or a range such as `2026-12-24..2027-01-01`, both dates included, with a weight, work hours, or
+both, weight first: `0` for a day off, `09:00-12:00` for a half day, `0.5 | 09:00-12:00` for a half day that counts
+half. The part left out keeps what the date would have otherwise, so hours alone on a weekend day of weight `0` leave it
+off: give it `1 | 09:00-12:00` to count it. Where rows overlap, the one that starts last wins on each date, then the one
+that ends first, so a day inside a holiday range can have a row of its own. Once a row's last date lies before the
+current week and session, the row is removed from your settings by itself. When nothing in a week counts, such as during
+holidays or with every day at weight `0`, its elapsed time is 100% from its start, so the bar stays white whatever your
+usage.
+
 To see the colors your thresholds give, click **Preview the colors** under the threshold settings, or run
 **Claude Usage: Preview colors**. Both bars run through a whole window with fake usage in one minute, then show your
 real usage again; click the status bar to end the preview sooner.
