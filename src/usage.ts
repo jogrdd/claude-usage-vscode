@@ -1,6 +1,7 @@
 // Pure display logic: no `vscode` import, so it can be unit-tested with plain Node.
-import { hourSegments, outsideHours, weightWindow } from './weekDays.ts';
+import { hourSegments, localDate, outsideHours, weightWindow } from './weekDays.ts';
 import type { BarSegment, BarSpan, WeekCalendar } from './weekDays.ts';
+import { withoutPast } from './dateExceptions.ts';
 
 export interface WindowDef {
   key: 'five_hour' | 'seven_day';
@@ -135,6 +136,41 @@ export function windowState(
   }
   const level = levelFor(used, time, thresholds);
   return { ...w, used, time, remain, level, segments, offHours, fetch, resetPassed };
+}
+
+/**
+ * The earliest instant the current windows still use, epoch ms: the start of the weekly window,
+ * or of the 5-hour session while it runs, if earlier; never after `now`. Null unless the weekly
+ * window's reset is known and still to come.
+ */
+function currentSince(data: UsageData | null, now: number): number | null {
+  /** The start of a window whose reset is still to come, else null. */
+  const start = (w: WindowDef): number | null => {
+    const at = data?.[w.key]?.resets_at;
+    const reset = at ? Date.parse(at) : NaN;
+    return reset > now ? reset - w.seconds * 1000 : null;
+  };
+  const starts = Object.fromEntries(WINDOWS.map((w) => [w.key, start(w)])) as Record<
+    WindowKey,
+    number | null
+  >;
+  if (starts.seven_day == null) return null;
+  return Math.min(now, starts.seven_day, starts.five_hour ?? now);
+}
+
+/**
+ * The date exceptions setting `raw` without its rows whose dates are all before the current
+ * weekly window and 5-hour session, dates read in `timeZone`; null when nothing is to be removed,
+ * including while the weekly window is unknown.
+ */
+export function withoutPastExceptions(
+  raw: unknown,
+  data: UsageData | null,
+  now: number,
+  timeZone: string,
+): Record<string, unknown> | null {
+  const since = currentSince(data, now);
+  return since == null ? null : withoutPast(raw, localDate(since, timeZone));
 }
 
 /**

@@ -255,7 +255,7 @@
           },
           "additionalProperties": false,
           "default": {},
-          "markdownDescription": "Dates whose weight and work hours replace those of `#claudeUsage.dayWeights#` and `#claudeUsage.dayHours#`, such as a day off, a half day or holidays. **Item**: a date `YYYY-MM-DD`, or a range `YYYY-MM-DD..YYYY-MM-DD` with both dates included. **Value**: a weight (`0` for a day off), work hours (`09:00-12:00`), or both, weight first (`0.5 | 09:00-12:00`). The part left out keeps what the date would have without this row: hours alone on a day that weighs 0 leave it a day off. Where rows overlap, the one that starts last wins on each date, then the one that ends first. The dates follow `#claudeUsage.timeZone#`."
+          "markdownDescription": "Dates whose weight and work hours replace those of `#claudeUsage.dayWeights#` and `#claudeUsage.dayHours#`, such as a day off, a half day or holidays. **Item**: a date `YYYY-MM-DD`, or a range `YYYY-MM-DD..YYYY-MM-DD` with both dates included. **Value**: a weight (`0` for a day off), work hours (`09:00-12:00`), or both, weight first (`0.5 | 09:00-12:00`). The part left out keeps what the date would have without this row: hours alone on a day that weighs 0 leave it a day off. Where rows overlap, the one that starts last wins on each date, then the one that ends first. The dates follow `#claudeUsage.timeZone#`. A row is removed by itself once its last date lies before the current weekly window and 5-hour session."
         },
         "claudeUsage.timeZone": {
           "order": 4,

@@ -6,6 +6,7 @@ import {
   dateExceptionValuePattern,
   dateExceptions,
   exceptionOn,
+  withoutPast,
 } from '../src/dateExceptions.ts';
 import { dayHoursPattern, parseDayHours } from '../src/dayHours.ts';
 
@@ -293,5 +294,37 @@ describe('patterns of the Settings editor', () => {
     assert.equal(properties['claudeUsage.timeZone'].order, setting.order + 1);
     const orders = Object.values(properties).map((p) => p.order);
     assert.deepEqual(orders, [...new Set(orders)], 'each setting has its own order');
+  });
+});
+
+describe('withoutPast', () => {
+  it('removes the rows whose last date is before the date, keeping the others in their order', () => {
+    const raw = {
+      '2026-12-24': '1',
+      '2026-12-20..2026-12-23': '0',
+      '2026-12-26': '09:00-12:00',
+    };
+    const kept = withoutPast(raw, date('2026-12-24'));
+    assert.deepEqual(kept, { '2026-12-24': '1', '2026-12-26': '09:00-12:00' });
+    assert.deepEqual(Object.keys(kept ?? {}), ['2026-12-24', '2026-12-26']);
+    assert.deepEqual(raw['2026-12-20..2026-12-23'], '0', 'the value read stays as it is');
+  });
+
+  it('keeps a range whole until its last date is past', () => {
+    const raw = { '2026-12-21..2027-01-03': '0' };
+    assert.equal(withoutPast(raw, date('2026-12-28')), null);
+    assert.equal(withoutPast(raw, date('2027-01-03')), null);
+    assert.deepEqual(withoutPast(raw, date('2027-01-04')), {});
+  });
+
+  it('never removes an invalid row', () => {
+    const raw = { '2026-02-30': '0', '2026-12-25..2026-12-24': '0', '2026-12-01': '-1' };
+    assert.equal(withoutPast(raw, date('2027-06-01')), null);
+    assert.deepEqual(withoutPast({ ...raw, '2026-12-02': '0' }, date('2027-06-01')), raw);
+  });
+
+  it('gives null without a row to remove', () => {
+    for (const raw of [undefined, null, {}, 'x'])
+      assert.equal(withoutPast(raw, date('2027-01-01')), null);
   });
 });

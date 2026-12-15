@@ -19,6 +19,7 @@ import {
   statusText,
   textBar,
   windowState,
+  withoutPastExceptions,
 } from '../src/usage.ts';
 import { WHOLE_DAY } from '../src/dayHours.ts';
 import { daysTimeZone, weekCalendar } from '../src/weekDays.ts';
@@ -360,6 +361,73 @@ describe('levelFor', () => {
     const t: Thresholds = { yellow: 20, red: 10, base: 'total' };
     assert.equal(levelFor(65, 50, t), 'ok');
     assert.equal(levelFor(75, 50, t), 'bad');
+  });
+});
+
+describe('removal of past date exceptions', () => {
+  const PARIS = 'Europe/Paris';
+  /** Usage whose weekly window resets at `week` and session at `session`, both local to Paris. */
+  const usage = (week: string | null, session?: string): UsageData => ({
+    five_hour: session
+      ? { utilization: 10, resets_at: `${session}+01:00` }
+      : { utilization: 0, resets_at: null },
+    seven_day: { utilization: 20, resets_at: week && `${week}+01:00` },
+  });
+  /** The items of `raw` left at `now` (local to Paris) with this usage, dates read in `zone`. */
+  const left = (raw: Record<string, string>, data: UsageData | null, now: string, zone = PARIS) =>
+    Object.keys(withoutPastExceptions(raw, data, Date.parse(`${now}+01:00`), zone) ?? raw);
+  const ROW = { '2026-12-27': '0' };
+
+  it('keeps a row until the next weekly window is known after its date', () => {
+    assert.deepEqual(left(ROW, usage('2026-12-28T00:00'), '2026-12-27T23:00'), ['2026-12-27']);
+    // The reset has passed, and the usage is not updated yet.
+    assert.deepEqual(left(ROW, usage('2026-12-28T00:00'), '2026-12-28T00:30'), ['2026-12-27']);
+    assert.deepEqual(left(ROW, usage('2027-01-04T00:00'), '2026-12-28T00:30'), []);
+    // The week starts on 27 December at 23:00 in UTC, so the row's date is still in use there.
+    assert.deepEqual(left(ROW, usage('2027-01-04T00:00'), '2026-12-28T00:30', 'UTC'), [
+      '2026-12-27',
+    ]);
+  });
+
+  it('keeps a row while the running session started on its date', () => {
+    const data = usage('2027-01-04T00:00', '2026-12-28T03:00');
+    assert.deepEqual(left(ROW, data, '2026-12-28T01:00'), ['2026-12-27']);
+    assert.deepEqual(left(ROW, data, '2026-12-28T02:59'), ['2026-12-27']);
+    assert.deepEqual(left(ROW, data, '2026-12-28T03:00'), []);
+  });
+
+  it('keeps a row on the date a weekly window starts, during that window', () => {
+    const row = { '2026-12-28': '0' };
+    assert.deepEqual(left(row, usage('2027-01-04T10:00'), '2026-12-30T12:00'), ['2026-12-28']);
+    assert.deepEqual(left(row, usage('2027-01-11T10:00'), '2027-01-05T12:00'), []);
+  });
+
+  it('keeps a range whole until the window after its last date', () => {
+    const range = { '2026-12-21..2027-01-03': '0' };
+    assert.deepEqual(left(range, usage('2027-01-04T00:00'), '2026-12-30T12:00'), [
+      '2026-12-21..2027-01-03',
+    ]);
+    assert.deepEqual(left(range, usage('2027-01-11T00:00'), '2027-01-05T12:00'), []);
+  });
+
+  it('removes nothing while the weekly reset is unknown', () => {
+    const now = '2026-12-28T01:00';
+    assert.deepEqual(left(ROW, null, now), ['2026-12-27']);
+    assert.deepEqual(left(ROW, {}, now), ['2026-12-27']);
+    assert.deepEqual(left(ROW, usage(null), now), ['2026-12-27']);
+    const reset = { seven_day: { utilization: 20, resets_at: 'soon' } };
+    assert.deepEqual(left(ROW, reset, now), ['2026-12-27']);
+    // The session alone does not tell where the week stands.
+    const sessionOnly = { five_hour: { utilization: 10, resets_at: '2026-12-28T03:00+01:00' } };
+    assert.deepEqual(left(ROW, sessionOnly, now), ['2026-12-27']);
+  });
+
+  it('never removes a row not over yet, even with a weekly reset more than a week ahead', () => {
+    const today = { '2026-12-27': '0', '2027-03-01': '0' };
+    assert.deepEqual(left(today, usage('2027-01-20T00:00'), '2026-12-27T12:00'), [
+      '2026-12-27',
+      '2027-03-01',
+    ]);
   });
 });
 

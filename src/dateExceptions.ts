@@ -102,3 +102,17 @@ export function exceptionOn(rows: readonly DateException[], date: number): DateO
     hours: covering.find((r) => r.hours)?.hours,
   };
 }
+
+/**
+ * The setting's value without its valid rows whose last date is before `date` (epoch ms of its
+ * midnight in UTC), the other rows kept as they are and in their order; null when no row is past.
+ */
+export function withoutPast(raw: unknown, date: number): Record<string, unknown> | null {
+  if (typeof raw !== 'object' || !raw) return null;
+  const entries = Object.entries(raw);
+  const kept = entries.filter(([item, value]) => {
+    const dates = datesOf(item);
+    return !(dates && overrideOf(value) && dates.last < date);
+  });
+  return kept.length < entries.length ? Object.fromEntries(kept) : null;
+}

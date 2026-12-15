@@ -16,6 +16,7 @@ import {
   simulationStep,
   textBar,
   windowState,
+  withoutPastExceptions,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData, WindowKey } from './usage';
 import { SharedCache, sharedFetch } from './sharedCache';
@@ -98,6 +99,8 @@ let proxyOn = false;
 let requester: UsageRequester;
 /** The last reset of the testing environment this window started over from. */
 let knownResetAt: string | null = null;
+/** Past date exceptions are being removed from the settings: the next removal waits for it. */
+let removing = false;
 
 // ---------- helpers ----------
 const cfg = <T>(k: string): T | undefined =>
@@ -287,6 +290,43 @@ function calendar(): WeekCalendar {
       Intl.DateTimeFormat().resolvedOptions().timeZone,
     ),
   );
+}
+
+/**
+ * Removes from the settings the date exceptions whose dates are all before the current weekly
+ * window and 5-hour session, in each file that holds them, on its own value. Nothing is removed
+ * while the weekly window is unknown, during the preview, or while a removal is being written. A
+ * write that fails, such as to a read-only file, leaves the rows for the next try.
+ */
+async function removePastExceptions(): Promise<void> {
+  if (preview || removing) return;
+  const config = vscode.workspace.getConfiguration('claudeUsage');
+  const values = config.inspect('dateExceptions');
+  if (!values) return;
+  // In a remote window, VS Code writes the user's settings to the remote file when it holds the
+  // setting, while globalValue merges it with the local one. VS Code 1.97 and later give the
+  // remote file's own value as globalRemoteValue, which their typings lack; before, the user's
+  // files are left alone there. A folder's file of a multi-root workspace does not apply this
+  // setting: its rows stay until that folder is opened on its own.
+  const files: [vscode.ConfigurationTarget, unknown][] = [];
+  if ('globalRemoteValue' in values || !vscode.env.remoteName)
+    files.push([
+      vscode.ConfigurationTarget.Global,
+      (values as { globalRemoteValue?: unknown }).globalRemoteValue ?? values.globalValue,
+    ]);
+  files.push([vscode.ConfigurationTarget.Workspace, values.workspaceValue]);
+  const timeZone = calendar().timeZone;
+  removing = true;
+  try {
+    for (const [target, value] of files) {
+      const kept = withoutPastExceptions(value, lastData, Date.now(), timeZone);
+      if (!kept) continue;
+      const table = Object.keys(kept).length ? kept : undefined;
+      await config.update('dateExceptions', table, target).then(undefined, () => undefined);
+    }
+  } finally {
+    removing = false;
+  }
 }
 
 /** Keeps the time zone the view reports, and redraws with it when it changed. */
@@ -530,10 +570,19 @@ function viewPage(webview: vscode.Webview): string {
 }
 
 // ---------- lifecycle ----------
-/** Elapsed-time % moves without network; in a preview, the usage moves too. */
+/**
+ * Elapsed-time % moves without network; in a preview, the usage moves too. Out of the preview,
+ * each tick also removes the date exceptions that became past.
+ */
 function startTicking(): void {
   clearInterval(tickTimer);
-  tickTimer = setInterval(render, preview ? PREVIEW_TICK_MS : TICK_MS);
+  tickTimer = setInterval(
+    () => {
+      render();
+      void removePastExceptions();
+    },
+    preview ? PREVIEW_TICK_MS : TICK_MS,
+  );
 }
 
 /**
@@ -639,6 +688,7 @@ export function activate(context: vscode.ExtensionContext): void {
         )
           createStatusItems();
         render();
+        void removePastExceptions();
       }
     }),
     {
