@@ -37,6 +37,7 @@ import {
 import { registerTestProxyCommands } from './testProxyCommands';
 import { SHOW_ERROR_COMMAND, SHOW_ERROR_LINK, mdText, statusItem } from './statusBar';
 import type { ItemContext } from './statusBar';
+import { GLIDE_TIMING } from './glide';
 import { viewDesign } from './view';
 import type { ViewMessage } from './view';
 import { daysTimeZone, isTimeZone, weekCalendar } from './weekDays';
@@ -54,8 +55,8 @@ const CHECK_MS = 10_000;
  * windows that open together then make a single request.
  */
 const FORCED_MIN_AGE_MS = 15_000;
-/** How often the preview redraws, as its usage moves. */
-const PREVIEW_TICK_MS = 1000;
+/** How often the preview moves its usage: the view's bars take as long to glide to each step. */
+const PREVIEW_TICK_MS = GLIDE_TIMING.duration;
 /** Seconds per 5-hour window in the preview; the weekly window takes twice as long. */
 const PREVIEW_PERIOD_MS = 30_000;
 /**
@@ -508,6 +509,9 @@ function viewPage(webview: vscode.Webview): string {
   return /* html */ `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src ${webview.cspSource};">
 <style>
+  /* A track's positions, typed as percentages so that src/webview.ts can animate them. */
+  @property --used { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+  @property --time { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
   body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 6px 4px; }
   .row { margin-bottom: 12px; }
   .head { display: flex; align-items: baseline; white-space: nowrap; margin-bottom: 4px; }
@@ -516,7 +520,10 @@ function viewPage(webview: vscode.Webview): string {
   .when { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; padding: 0 8px; opacity: .75; font-size: .92em; }
   .nums { flex: none; font-variant-numeric: tabular-nums; }
   .track { position: relative; height: 12px; border-radius: 3px; background: var(--vscode-editorWidget-border, rgba(128,128,128,.25)); overflow: visible; }
-  .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+  .fill { position: absolute; inset: 0 auto 0 0; width: var(--used); border-radius: 3px; }
+  /* The layers drawn twice over a track, each copy cut to its part: empty, or under the fill. */
+  .off-fill { clip-path: inset(0 0 0 var(--used)); }
+  .on-fill { clip-path: inset(0 calc(100% - var(--used)) 0 0); }
   .under { background: var(--vscode-foreground); }
   .ok   { background: var(--vscode-charts-green); }
   .warn { background: var(--vscode-charts-yellow); }
@@ -551,7 +558,7 @@ function viewPage(webview: vscode.Webview): string {
   .off-hours ~ .labels.off-fill b { color: var(--bg); filter: invert(1) contrast(4); }
   /* A segment too narrow for its label shows none. */
   @container segment (max-width: 15.98px) { .labels b { display: none; } }
-  .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--vscode-foreground); }
+  .mark { position: absolute; top: -3px; bottom: -3px; left: var(--time); width: 2px; margin-left: -1px; background: var(--vscode-foreground); }
   .err { color: var(--vscode-errorForeground); margin-bottom: 10px; }
   .foot { opacity: .6; font-size: .85em; }
   .compact { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; row-gap: 6px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }

@@ -75,13 +75,13 @@ describe('detailed view', () => {
       '<div class="row"><div class="head"><span class="title">5-hour session</span>' +
         '<span class="when">resets in 2h 13m</span>' +
         '<span class="nums">62% used · 40% time</span></div>' +
-        '<div class="track"><div class="fill warn" style="width:62.4%"></div>' +
-        '<div class="mark" style="left:40.2%"></div></div></div>' +
+        '<div class="track" style="--used:62.4%;--time:40.2%"><div class="fill warn"></div>' +
+        '<div class="mark"></div></div></div>' +
         '<div class="row"><div class="head"><span class="title">Weekly</span>' +
         '<span class="when">resets in 4.1 days</span>' +
         '<span class="nums">20% used · 55% time</span></div>' +
-        '<div class="track"><div class="fill under" style="width:20%"></div>' +
-        '<div class="mark" style="left:55%"></div></div></div>' +
+        '<div class="track" style="--used:20%;--time:55%"><div class="fill under"></div>' +
+        '<div class="mark"></div></div></div>' +
         '<div class="foot">Bar = usage · line = elapsed time · fetched 14:32:05</div>',
     );
   });
@@ -224,14 +224,16 @@ describe('a window whose reset time had passed', () => {
       detailed.includes(
         '<span class="when">⚠ reset passed · not updated</span>' +
           '<span class="nums">— used · — time</span></div>' +
-          '<div class="track"><div class="fill under" style="width:0%"></div></div>',
+          '<div class="track" style="--used:0%"><div class="fill under"></div></div>',
       ),
     );
     const compact = viewHtml(msg({ design: 'compact', states: [empty, weekly] }), localTime);
     const line = compactLine(compact, '5h');
     assert.ok(line?.includes('<span class="pct">—</span><span class="reset">⚠ stale</span>'));
     assert.ok(line?.includes('\nUsage: —\n'));
-    assert.ok(line?.includes('<div class="fill under" style="width:0%"></div>'));
+    assert.ok(
+      line?.includes('<div class="track" style="--used:0%"><div class="fill under"></div></div>'),
+    );
   });
 
   it('shows the warning on both windows without usage under the error', () => {
@@ -300,12 +302,12 @@ describe('compact view', () => {
       html.replace(/ title="[^"]*"/g, ''),
       '<div class="compact">' +
         '<div class="line"><span class="label">5h</span>' +
-        '<div class="bar"><div class="track"><div class="fill warn" style="width:62.4%"></div>' +
-        '<div class="mark" style="left:40.2%"></div></div></div>' +
+        '<div class="bar"><div class="track" style="--used:62.4%;--time:40.2%"><div class="fill warn"></div>' +
+        '<div class="mark"></div></div></div>' +
         '<span class="pct">62%</span><span class="reset">2h 13m</span></div>' +
         '<div class="line"><span class="label">Week</span>' +
-        '<div class="bar"><div class="track"><div class="fill under" style="width:20%"></div>' +
-        '<div class="mark" style="left:55%"></div></div></div>' +
+        '<div class="bar"><div class="track" style="--used:20%;--time:55%"><div class="fill under"></div>' +
+        '<div class="mark"></div></div></div>' +
         '<span class="pct">20%</span><span class="reset">4.1 days</span></div>' +
         '</div>',
     );
@@ -317,7 +319,7 @@ describe('compact view', () => {
     for (const level of ['under', 'ok', 'warn', 'bad'] as const)
       assert.ok(
         compact({ states: [{ ...session, level }, null] }).includes(
-          `<div class="fill ${level}" style="width:62.4%">`,
+          `<div class="fill ${level}"></div>`,
         ),
       );
   });
@@ -452,11 +454,11 @@ describe('day segments of the weekly bar', () => {
   it('draws a boundary where each day starts, and each label over the empty part and the fill', () => {
     assert.ok(
       detailed(weekEndingWednesday).includes(
-        '<div class="track"><div class="fill under" style="width:20%"></div>' +
+        '<div class="track" style="--used:20%;--time:55%"><div class="fill under"></div>' +
           boundaries +
-          `<div class="labels off-fill" style="clip-path:inset(0 0 0 20%)">${labelSpans}</div>` +
-          `<div class="labels on-fill" style="clip-path:inset(0 80% 0 0)">${labelSpans}</div>` +
-          '<div class="mark" style="left:55%"></div></div>',
+          `<div class="labels off-fill">${labelSpans}</div>` +
+          `<div class="labels on-fill">${labelSpans}</div>` +
+          '<div class="mark"></div></div>',
       ),
     );
   });
@@ -465,9 +467,9 @@ describe('day segments of the weekly bar', () => {
     const html = compact(weekEndingWednesday);
     assert.ok(
       html.includes(
-        '<div class="track"><div class="fill under" style="width:20%"></div>' +
+        '<div class="track" style="--used:20%;--time:55%"><div class="fill under"></div>' +
           boundaries +
-          '<div class="mark" style="left:55%"></div></div>',
+          '<div class="mark"></div></div>',
       ),
     );
     assert.ok(!html.includes('class="labels'));
@@ -508,10 +510,8 @@ describe('day segments of the weekly bar', () => {
       '<i style="left:18.519%"></i><i style="left:37.037%"></i><i style="left:55.556%"></i>' +
       '<i style="left:74.074%"></i><i style="left:92.593%"></i>' +
       '<i class="gap" style="left:96.296%"></i></div>';
-    // Over the empty part of the track, from the end of the fill at 20%, a line joins the ticks.
-    const line =
-      '<div class="gaps off-fill" style="clip-path:inset(0 0 0 20%)">' +
-      '<i class="gap" style="left:96.296%"></i></div>';
+    // Over the empty part of the track, a line joins the ticks.
+    const line = '<div class="gaps off-fill">' + '<i class="gap" style="left:96.296%"></i></div>';
     assert.ok(detailed(days).includes(`${marks}${line}<div class="labels off-fill"`));
     assert.ok(compact(days).includes(`${marks}${line}<div class="mark"`));
     assert.ok(!detailed(weekEndingWednesday).includes('class="gaps'));
@@ -544,13 +544,14 @@ describe('hour segments of the session bar', () => {
 
   it('draws them as the days of the weekly bar, whatever the window, in both designs', () => {
     const bar = (st: WindowState, design: ViewMessage['design']) =>
-      /<div class="track">.*?<div class="mark"/.exec(
+      /<div class="track".*?<div class="mark"/.exec(
         viewHtml(msg({ design, states: [st] }), localTime),
       )?.[0];
     for (const design of ['detailed', 'compact'] as const) {
       const drawn = bar({ ...session, segments: hours }, design);
       assert.ok(drawn?.includes('<div class="segments"><i style="left:10%"></i>'), design);
-      const sameWeek = { ...weekly, used: session.used, level: session.level, segments: hours };
+      const { used, time, level } = session;
+      const sameWeek = { ...weekly, used, time, level, segments: hours };
       assert.equal(drawn, bar(sameWeek, design), design);
     }
   });
@@ -567,19 +568,19 @@ describe('hour segments of the session bar', () => {
 describe('session time outside the work hours', () => {
   // A session from 16:00 to 21:00 with work hours until 18:00: its last 3 hours are outside them.
   const outside = { ...session, offHours: [{ start: 40, width: 60 }] };
-  // Once over the empty part of the track, from the end of the fill at 62.4%, once over the fill.
+  // Once over the empty part of the track, once over the fill.
   const span = '<i style="left:40%;width:60%"></i>';
   const hatch =
-    `<div class="off-hours off-fill" style="clip-path:inset(0 0 0 62.4%)">${span}</div>` +
-    `<div class="off-hours on-fill" style="clip-path:inset(0 37.6% 0 0)">${span}</div>`;
+    `<div class="off-hours off-fill">${span}</div>` +
+    `<div class="off-hours on-fill">${span}</div>`;
 
   it('hatches it over the empty track and the fill, under the elapsed line, in both designs', () => {
-    const fill = '<div class="fill warn" style="width:62.4%"></div>';
-    const mark = '<div class="mark" style="left:40.2%"></div>';
+    const fill = '<div class="fill warn"></div>';
+    const mark = '<div class="mark"></div>';
     for (const design of ['detailed', 'compact'] as const)
       assert.ok(
         viewHtml(msg({ design, states: [outside, weekly] }), localTime).includes(
-          `<div class="track">${fill}${hatch}${mark}</div>`,
+          `<div class="track" style="--used:62.4%;--time:40.2%">${fill}${hatch}${mark}</div>`,
         ),
         design,
       );
@@ -595,7 +596,7 @@ describe('session time outside the work hours', () => {
     };
     assert.ok(
       viewHtml(msg({ states: [parts, null] }), localTime).includes(
-        '<div class="off-hours off-fill" style="clip-path:inset(0 0 0 62.4%)">' +
+        '<div class="off-hours off-fill">' +
           '<i style="left:0%;width:33.333%"></i>' +
           '<i style="left:80%;width:20%"></i></div>',
       ),

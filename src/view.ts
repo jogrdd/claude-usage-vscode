@@ -76,13 +76,12 @@ const usedText = ({ used }: WindowState): string => (used == null ? '—' : `${M
 /** A position on a bar, in % of its length, to a thousandth of a percent. */
 const pct = (n: number): string => `${+n.toFixed(3)}%`;
 
-/** `inner` in a layer cut to the empty part of a track whose fill reaches `fill` %. */
-const offFill = (cls: string, inner: string, fill: number): string =>
-  `<div class="${cls} off-fill" style="clip-path:inset(0 0 0 ${pct(fill)})">${inner}</div>`;
+/** `inner` in a layer the page's styles cut to the empty part of the track. */
+const offFill = (cls: string, inner: string): string =>
+  `<div class="${cls} off-fill">${inner}</div>`;
 
-/** `inner` in a layer cut to the part of a track under its fill, which reaches `fill` %. */
-const onFill = (cls: string, inner: string, fill: number): string =>
-  `<div class="${cls} on-fill" style="clip-path:inset(0 ${pct(100 - fill)} 0 0)">${inner}</div>`;
+/** `inner` in a layer the page's styles cut to the part of the track under its fill. */
+const onFill = (cls: string, inner: string): string => `<div class="${cls} on-fill">${inner}</div>`;
 
 /**
  * The segments of a window, its days or its hours, over its track: a thin boundary where each
@@ -94,20 +93,19 @@ const onFill = (cls: string, inner: string, fill: number): string =>
  * over it. A segment too narrow for its label hides it, by the page's styles; every segment keeps
  * its width.
  */
-function segments({ segments, used }: WindowState, labels: boolean): string {
+function segments({ segments }: WindowState, labels: boolean): string {
   if (!segments?.length) return '';
-  const fill = used ?? 0;
   const bounds = segments.slice(1).map((s) => `<i style="left:${pct(s.start)}"></i>`);
   const gaps = segments.flatMap((s) =>
     s.gaps.map((g) => `<i class="gap" style="left:${pct(g)}"></i>`),
   );
   let h = `<div class="segments">${bounds.join('')}${gaps.join('')}</div>`;
-  if (gaps.length) h += offFill('gaps', gaps.join(''), fill);
+  if (gaps.length) h += offFill('gaps', gaps.join(''));
   if (!labels) return h;
   const spans = segments
     .map((s) => `<span style="left:${pct(s.start)};width:${pct(s.width)}"><b>${s.label}</b></span>`)
     .join('');
-  return h + offFill('labels', spans, fill) + onFill('labels', spans, fill);
+  return h + offFill('labels', spans) + onFill('labels', spans);
 }
 
 /**
@@ -115,25 +113,28 @@ function segments({ segments, used }: WindowState, labels: boolean): string {
  * track and over the fill, each copy clipped to its part, so the page's styles can give each the
  * stripes that read over it.
  */
-function offHours({ offHours, used }: WindowState): string {
+function offHours({ offHours }: WindowState): string {
   if (!offHours.length) return '';
-  const fill = used ?? 0;
   const spans = offHours
     .map((s) => `<i style="left:${pct(s.start)};width:${pct(s.width)}"></i>`)
     .join('');
-  return offFill('off-hours', spans, fill) + onFill('off-hours', spans, fill);
+  return offFill('off-hours', spans) + onFill('off-hours', spans);
 }
 
 /**
  * A track with the usage fill (empty without usage), the window's time that does not count
- * hatched, its segments when it has them and, when the elapsed time is known, its line.
+ * hatched, its segments when it has them and, when the elapsed time is known, its line. The track
+ * carries both positions, `--used` and `--time`: the page's styles draw its parts from them, so
+ * that they all follow when src/webview.ts moves one.
  */
 function bar(st: WindowState, labels: boolean): string {
+  const time = st.time == null ? '' : `;--time:${pct(st.time)}`;
   return (
-    `<div class="track"><div class="fill ${st.level}" style="width:${st.used ?? 0}%"></div>` +
+    `<div class="track" style="--used:${pct(st.used ?? 0)}${time}">` +
+    `<div class="fill ${st.level}"></div>` +
     offHours(st) +
     segments(st, labels) +
-    (st.time == null ? '' : `<div class="mark" style="left:${st.time}%"></div>`) +
+    (st.time == null ? '' : '<div class="mark"></div>') +
     '</div>'
   );
 }
