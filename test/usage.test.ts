@@ -730,8 +730,9 @@ describe('simulationStep', () => {
 
   it('goes through every level over one 5-hour window with the default thresholds', () => {
     const seen = new Set<string>();
-    for (let ms = 0; ms < PERIOD; ms += 500) {
-      const st = stateOf(FIVE_HOUR, simulationStep(ms, PERIOD, NOW));
+    // As the preview does: a window of 30 s, a step every 2 s.
+    for (let ms = 0; ms < 30_000; ms += 2000) {
+      const st = stateOf(FIVE_HOUR, simulationStep(ms, 30_000, NOW));
       assert.ok(st);
       seen.add(st.level);
     }

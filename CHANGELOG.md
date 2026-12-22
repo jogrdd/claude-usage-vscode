@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Bars of the view glide to their new position instead of jumping, except on a reset.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added
