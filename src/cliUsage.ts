@@ -374,18 +374,19 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 
 /**
  * A reset time as /usage prints it, e.g. `Dec 4, 7:10pm (Europe/Paris)` or `Dec 10, 11pm (UTC)`,
- * in epoch ms; null if unreadable. The year is not printed: it is the one that puts the time
- * closest to `now`. Without a date, the time is the next one to come. Without a time zone, or
- * with one that is not an IANA name, the time is read in this process's zone: `claude` runs with
- * the extension host's environment, so it prints its times in that zone too.
+ * in epoch ms; null if unreadable. The year is printed only when it is not the current one, e.g.
+ * `Jan 1, 2027, 12am (Europe/Paris)`: without it, it is the one that puts the time closest to
+ * `now`. Without a date, the time is the next one to come. Without a time zone, or with one that
+ * is not an IANA name, the time is read in this process's zone: `claude` runs with the extension
+ * host's environment, so it prints its times in that zone too.
  */
 export function parseReset(s: string, now = Date.now()): number | null {
   const m =
-    /^(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\s*(?:\(([^)]+)\))?$/i.exec(
+    /^(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?,?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\s*(?:\(([^)]+)\))?$/i.exec(
       s.trim(),
     );
   if (!m) return null;
-  const [, mon, day, hour, minute, ampm, zone] = m;
+  const [, mon, day, year, hour, minute, ampm, zone] = m;
   const min = minute ? Number(minute) : 0;
   if (Number(hour) < 1 || Number(hour) > 12 || min > 59) return null;
   const h = (Number(hour) % 12) + (ampm.toLowerCase() === 'p' ? 12 : 0);
@@ -398,6 +399,7 @@ export function parseReset(s: string, now = Date.now()): number | null {
   }
   const mo = MONTHS.indexOf(mon.toLowerCase());
   if (mo < 0) return null;
+  if (year != null) return toEpoch(Number(year), mo, Number(day));
   const candidates = [today.year - 1, today.year, today.year + 1].map((y) =>
     toEpoch(y, mo, Number(day)),
   );

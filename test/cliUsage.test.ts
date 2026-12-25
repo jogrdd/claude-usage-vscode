@@ -110,6 +110,17 @@ describe('parseReset', () => {
     assert.equal(parseReset('Dec 31, 11pm (UTC)', newYear), Date.parse('2026-12-31T23:00:00Z'));
   });
 
+  it('reads the year, printed when it is not the current one', () => {
+    const christmas = Date.parse('2026-12-25T23:28:49Z');
+    const reset = Date.parse('2026-12-31T23:00:00Z');
+    assert.equal(parseReset('Jan 1, 2027, 12am (Europe/Paris)', christmas), reset);
+    assert.equal(parseReset('Dec 31, 11pm (UTC)', christmas), reset);
+    assert.equal(
+      parseReset('Dec 31, 2026, 11:59pm (UTC)', Date.parse('2027-01-01T00:00:30Z')),
+      Date.parse('2026-12-31T23:59:00Z'),
+    );
+  });
+
   it('reads a time without a date as the next one to come', () => {
     assert.equal(parseReset('7:10pm (UTC)', NOW), Date.parse('2026-12-04T19:10:00Z'));
     assert.equal(parseReset('2pm (UTC)', NOW), Date.parse('2026-12-05T14:00:00Z'));

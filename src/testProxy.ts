@@ -168,19 +168,28 @@ export function answerDelay(random: number): number {
 const DEFAULT_WEEKLY_USED = 6;
 const DEFAULT_WEEKLY_RESET_MS = 4 * 86400_000;
 
-/** A time as /usage prints it, cut to the minute: `Dec 4, 7:10pm (UTC)`, `Dec 10, 11pm (UTC)`. */
-export function printedTime(epoch: number, zone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
+/**
+ * A time as /usage prints it at `now`, cut to the minute: `Dec 4, 7:10pm (UTC)`,
+ * `Dec 10, 11pm (UTC)`, or `Jan 1, 2027, 12am (UTC)` when its year is not the current one.
+ */
+export function printedTime(epoch: number, zone: string, now: number): string {
+  const format = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
+    year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
-  }).formatToParts(new Date(epoch));
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  });
+  const read = (at: number) => {
+    const parts = format.formatToParts(new Date(at));
+    return (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  };
+  const get = read(epoch);
+  const year = get('year') === read(now)('year') ? '' : `, ${get('year')}`;
   const minute = get('minute') === '00' ? '' : `:${get('minute')}`;
-  return `${get('month')} ${get('day')}, ${get('hour')}${minute}${get('dayPeriod').toLowerCase()} (${zone})`;
+  return `${get('month')} ${get('day')}${year}, ${get('hour')}${minute}${get('dayPeriod').toLowerCase()} (${zone})`;
 }
 
 /**
@@ -189,7 +198,8 @@ export function printedTime(epoch: number, zone: string): string {
  */
 export function simulatedReport(s: ProxySettings, callAt: number, zone: string): string {
   const weeklyReset = s.weeklyReset ?? callAt + DEFAULT_WEEKLY_RESET_MS;
-  const resets = (t: number | 'none') => (t === 'none' ? '' : ` · resets ${printedTime(t, zone)}`);
+  const resets = (t: number | 'none') =>
+    t === 'none' ? '' : ` · resets ${printedTime(t, zone, callAt)}`;
   return [
     'You are currently using your subscription to power your Claude Code usage',
     '',

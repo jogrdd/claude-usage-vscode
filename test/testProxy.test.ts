@@ -179,6 +179,19 @@ describe('simulatedReport', () => {
     });
   });
 
+  it('prints the year of a reset when it is not the current one in the zone given', () => {
+    const callAt = Date.parse('2026-12-25T23:28:47Z');
+    const weeklyReset = Date.parse('2026-12-31T23:00:00Z');
+    const report = (zone: string) => simulatedReport(settings({ weeklyReset }), callAt, zone);
+    assert.match(report('Europe/Paris'), /% used · resets Jan 1, 2027, 12am \(Europe\/Paris\)$/m);
+    assert.match(report('UTC'), /% used · resets Dec 31, 11pm \(UTC\)$/m);
+    for (const zone of ['Europe/Paris', 'UTC'])
+      assert.equal(
+        parseUsageText(report(zone), callAt).seven_day?.resets_at,
+        '2026-12-31T23:00:00.000Z',
+      );
+  });
+
   it('prints its times as Claude Code does, in the zone given', () => {
     const report = simulatedReport(
       settings({

@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Bars of the view glide to their new position instead of jumping, except on a reset.
 
+### Fixed
+
+- Weekly reset time missing when it falls in the next year.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added
