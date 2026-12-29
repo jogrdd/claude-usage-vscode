@@ -649,6 +649,18 @@ describe('SharedCache', () => {
     assert.equal(new SharedCache(dir).tryLock(), true);
   });
 
+  it('ignores the format alert of one version, for every window', () => {
+    const cache = new SharedCache(dir);
+    assert.equal(cache.ignoresFormat(null), false);
+    cache.ignoreFormat('2.1.358');
+    assert.equal(new SharedCache(dir).ignoresFormat('2.1.358'), true);
+    assert.equal(cache.ignoresFormat('2.1.359'), false);
+    cache.ignoreFormat(null);
+    assert.equal(cache.ignoresFormat(null), true);
+    cache.clear();
+    assert.equal(cache.ignoresFormat(null), false);
+  });
+
   it('clears its state, lock and error report, and keeps the other files of the folder', () => {
     const cache = new SharedCache(dir);
     cache.write(state());

@@ -43,6 +43,11 @@ export const SCENARIOS = [
     detail: 'A report whose debug log does not tell whether it is fresh',
   },
   {
+    id: 'formatChanged',
+    label: 'Format changed',
+    detail: 'A report whose reset times and debug log are worded in an unknown way',
+  },
+  {
     id: 'oldClaude',
     label: 'Old Claude Code',
     detail: 'Refuses --debug-to-stderr; without it, a report with no debug log',
@@ -306,6 +311,10 @@ function loggedRun(
       );
     case 'silentLog':
       return report();
+    case 'formatChanged': {
+      const run = report('Plan usage loaded from /api/oauth/usage');
+      return { ...run, stdout: run.stdout.replaceAll(/\bresets [^\\"]+/g, 'resets in 3 h 12 min') };
+    }
     case 'oldClaude':
       // It stops while reading its arguments, before writing any debug line.
       if (withDebugLog)

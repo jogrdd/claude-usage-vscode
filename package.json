@@ -57,6 +57,10 @@
         "title": "Claude Usage: Show request log"
       },
       {
+        "command": "claudeUsage.reportFormatChange",
+        "title": "Claude Usage: Report a change in what Claude Code prints"
+      },
+      {
         "command": "claudeUsage.testProxy.chooseScenario",
         "title": "Claude Usage (test proxy): Choose scenario"
       },

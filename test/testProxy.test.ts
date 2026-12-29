@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseUsageText, readUsage } from '../src/cliUsage.ts';
+import { DEBUG_LOG_ARG, parseUsageText, readUsage } from '../src/cliUsage.ts';
+import { checkFormat } from '../src/formatCheck.ts';
 import {
   CUSTOM_STDERR,
   CUSTOM_STDOUT,
@@ -96,6 +97,15 @@ describe('scenarioRun', () => {
     assert.equal(r.kind, 'unconfirmed');
   });
 
+  it('answers with a weekly reset time and a debug log that cannot be read', () => {
+    const r = run('formatChanged');
+    const check = checkFormat({ command: DEBUG_LOG_ARG, endedAt: END, run: r }, null);
+    assert.deepEqual(check.issues, [
+      { code: 'week-reset', certain: true },
+      { code: 'freshness', certain: false },
+    ]);
+  });
+
   it('refuses the debug log as an old Claude Code does: code 1 and only the error line', () => {
     assert.deepEqual(run('oldClaude'), {
       code: 1,
@@ -130,6 +140,7 @@ describe('scenarioRun', () => {
       'rateLimited',
       'noUsage',
       'silentLog',
+      'formatChanged',
       'signedOut',
       'timedOut',
     ];

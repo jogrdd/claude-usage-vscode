@@ -47,6 +47,7 @@ In the Extension Development Host, the extension does not run `claude`: a test p
 | Rate limited         | The report, with a log saying the endpoint refused the request for 60 s: a failure           |
 | Answer without usage | The report, with a log saying the endpoint answered without usage: a failure                 |
 | Silent log           | The report, with a log that says neither: unconfirmed usage (`fetched ≤`)                    |
+| Format changed       | The report, with a reset time and a log worded in an unknown way: the format alert           |
 | Old Claude Code      | Refuses `--debug-to-stderr` (exit code 1); without it, the report with no debug log          |
 | Signed out           | An error result: `Invalid API key · Please run /login`                                       |
 | Timed out            | Killed by the timeout                                                                        |

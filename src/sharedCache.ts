@@ -4,6 +4,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { errorReport } from './cliUsage.ts';
 import type { Attempt, Failure, Reading } from './cliUsage.ts';
+import { formatFromFile, nextFormat } from './formatCheck.ts';
+import type { FormatState } from './formatCheck.ts';
 import { writeAtomic } from './atomicFile.ts';
 import { RequestLog, runEntry } from './requestLog.ts';
 import { WINDOWS } from './usage.ts';
@@ -33,6 +35,8 @@ export interface SharedState {
   backoffUntil: number;
   /** Failures in a row: each one lengthens the pause. 0 once a request succeeds. */
   failureCount: number;
+  /** What Claude Code prints in a way the extension cannot read; absent when it reads it all. */
+  format?: FormatState;
 }
 
 /** Growth of the pause after each failure in a row, and its ceiling. */
@@ -235,6 +239,7 @@ export function fromFile(v: unknown): SharedState | null {
       ? fetchedFromFile(f.fetched)
       : fetchedFromSingleTime(data, f.dataAt, f.dataUnconfirmed);
   if (!fetched) return null;
+  const format = formatFromFile(f.format);
   const passed = Array.isArray(f.resetPassed) ? (f.resetPassed as unknown[]) : [];
   return {
     attemptAt,
@@ -248,6 +253,7 @@ export function fromFile(v: unknown): SharedState | null {
     backoffUntil,
     // Files written before 0.1.1 lack it.
     failureCount: typeof f.failureCount === 'number' ? f.failureCount : 0,
+    ...(format && { format }),
   };
 }
 
@@ -259,6 +265,8 @@ export class SharedCache {
   readonly file: string;
   /** What Claude Code printed the last time the usage could not be read, for the user to see. */
   readonly errorFile: string;
+  /** The version of Claude Code whose format alert the user ignores. */
+  private readonly ignoredFile: string;
   /** The last requests, whatever their outcome. */
   readonly log: RequestLog;
   private readonly lock: string;
@@ -267,6 +275,7 @@ export class SharedCache {
   constructor(dir: string) {
     this.file = path.join(dir, 'usage-cache.json');
     this.errorFile = path.join(dir, 'last-error.txt');
+    this.ignoredFile = path.join(dir, 'ignored-format.txt');
     this.lock = path.join(dir, 'usage-cache.lock');
     this.log = new RequestLog(path.join(dir, 'request-log'));
     try {
@@ -292,9 +301,23 @@ export class SharedCache {
     writeAtomic(this.errorFile, text);
   }
 
-  /** Deletes the state, the lock, the error report and the log, and nothing else in the folder. */
+  /** Whether the user ignores the format alert of this version of Claude Code, null if unknown. */
+  ignoresFormat(version: string | null): boolean {
+    try {
+      return fs.readFileSync(this.ignoredFile, 'utf8') === (version ?? 'unknown');
+    } catch {
+      return false;
+    }
+  }
+
+  /** Ignores the format alert in every window until Claude Code has another version. */
+  ignoreFormat(version: string | null): void {
+    writeAtomic(this.ignoredFile, version ?? 'unknown');
+  }
+
+  /** Deletes every file it writes, and nothing else in the folder. */
   clear(): void {
-    for (const file of [this.file, this.lock, this.errorFile])
+    for (const file of [this.file, this.lock, this.errorFile, this.ignoredFile])
       try {
         fs.unlinkSync(file);
       } catch {
@@ -395,7 +418,11 @@ export async function sharedFetch(
     // differently…), each failure in a row makes every window wait longer before the next try.
     if ('error' in outcome)
       cache.writeError(errorReport(attempt.command, outcome.error, attempt.startedAt, attempt.run));
-    const next = nextState(state, outcome, attempt.startedAt, baseMs);
+    const format = attempt.format ? nextFormat(state?.format, attempt.format) : state?.format;
+    const next = {
+      ...nextState(state, outcome, attempt.startedAt, baseMs),
+      ...(format && { format }),
+    };
     cache.write(next);
     return next;
   } finally {

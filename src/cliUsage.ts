@@ -1,5 +1,6 @@
 // Reads the plan usage from the output of `claude -p /usage`: no `vscode` import, so it can be
 // unit-tested with plain Node.
+import type { FormatCheck } from './formatCheck';
 import type { UsageData, WindowKey } from './usage';
 
 /**
@@ -91,13 +92,16 @@ export function errorReport(command: string, error: string, at: number, run?: Cl
 /** A line of Claude Code's debug log, e.g. `2026-12-06T15:55:08.692Z [DEBUG] …`. */
 const DEBUG_LINE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[[A-Z]+\] /;
 
+/** Whether a line of the standard error is part of the debug log. */
+export const isDebugLine = (line: string): boolean => DEBUG_LINE.test(line);
+
 /** The first line of the standard error that is not part of the debug log; empty if none. */
 export function stderrMessage(stderr: string): string {
   return (
     stderr
       .split('\n')
       .map((l) => l.trim())
-      .find((l) => l && !DEBUG_LINE.test(l)) ?? ''
+      .find((l) => l && !isDebugLine(l)) ?? ''
   );
 }
 
@@ -221,6 +225,8 @@ export interface Attempt {
   outcome: Reading | Failure;
   /** The first run, when it refused DEBUG_LOG_ARG. */
   refused?: RefusedRun;
+  /** Whether what it printed has the formats the extension reads, once checked. */
+  format?: FormatCheck;
 }
 
 /** Runs `bin` with `args`; rejects only if it cannot be started. */
@@ -371,8 +377,14 @@ export function usageFrom(run: ClaudeRun): Reading {
   return readUsage(run.stdout, run.stderr, run.endedAt);
 }
 
+/** What a window's line says: its usage %, and its reset time as printed, null if none is. */
+export interface WindowLine {
+  used: number;
+  resets: string | null;
+}
+
 /** A window's line, e.g. `Current session: 4% used · resets Dec 4, 7:10pm (UTC)`. */
-function windowLine(text: string, label: RegExp): { used: number; resets: string | null } | null {
+function windowLine(text: string, label: RegExp): WindowLine | null {
   const re = new RegExp(
     String.raw`^\s*${label.source}\s*:\s*(\d+(?:\.\d+)?)\s*%\s*used(?:.*?\bresets\s+(.+?))?\s*$`,
     'im',
@@ -381,13 +393,18 @@ function windowLine(text: string, label: RegExp): { used: number; resets: string
   return m ? { used: Number(m[1]), resets: m[2] ?? null } : null;
 }
 
-/** Parses the text of the /usage report into the shape the display reads. Throws an Error. */
-export function parseUsageText(text: string, now = Date.now()): UsageData {
-  const lines = {
+/** The line of each window in the text of the /usage report; null for one it does not give. */
+export function windowLines(text: string): Record<WindowKey, WindowLine | null> {
+  return {
     five_hour: windowLine(text, /Current session/),
     // The weekly limit for all models; a plan may list per-model weekly limits after it.
     seven_day: windowLine(text, /Current week \(all models\)/) ?? windowLine(text, /Current week/),
   };
+}
+
+/** Parses the text of the /usage report into the shape the display reads. Throws an Error. */
+export function parseUsageText(text: string, now = Date.now()): UsageData {
+  const lines = windowLines(text);
   if (!lines.five_hour && !lines.seven_day) {
     const why = firstLine(text) || '(empty)';
     throw new Error(`No plan usage in Claude Code's /usage: ${why}`);

@@ -107,6 +107,20 @@ describe('sharedFetch', () => {
     );
   });
 
+  it('counts what could not be read, until an answer that reads it', async () => {
+    const issues = [{ code: 'freshness' as const, certain: false }];
+    const check = { version: '2.1.358', issues, answered: true };
+    const fetchWith = (attempt: Attempt) =>
+      sharedFetch(cache, host(attempt), options({ minAgeMs: 0, force: true }));
+    await fetchWith({ ...success, format: check });
+    await fetchWith({ ...notFound, format: { version: null, issues: [], answered: false } });
+    const second = await fetchWith({ ...success, format: check });
+    assert.deepEqual(second?.format, { version: '2.1.358', counts: { freshness: 2 } });
+    assert.deepEqual(cache.read(), second);
+    const read = await fetchWith({ ...success, format: { ...check, issues: [] } });
+    assert.ok(read && !('format' in read));
+  });
+
   it('takes an answer with one reset time passed as a success: no pause, no error report', async () => {
     cache.write(state({ error: 'Claude Code /usage timed out.', failureCount: 1 }));
     const passed: Attempt = {

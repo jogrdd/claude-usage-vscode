@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Status bar alert when Claude Code changes what it prints in a way the extension cannot read.
+- **Report a change in what Claude Code prints** command: a filled GitHub issue to review and send, or to copy.
+
 ### Changed
 
 - Usage asked every 5 minutes by default instead of 2.

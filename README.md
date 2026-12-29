@@ -95,7 +95,11 @@ that made none; pick one to see everything Claude Code printed.
   `$CLAUDE_CONFIG_DIR`). Dev containers that mount the same Claude config volume share it too.
 
 The report and the debug log are meant to be read by people, not programs: a new Claude Code version may word them
-differently. The extension then shows an error, or `fetched ≤`, until it is updated.
+differently. The extension watches for it: when it can no longer read a limit, a reset time or how fresh the numbers
+are, **Claude format changed** shows in the status bar. Hover over it to report it on GitHub in a filled issue, which
+you read and send yourself, or to view, copy or ignore the report. The report holds the versions, your system and the
+lines about the usage, without your name, folders, plugins or skills. **Claude Usage: Report a change in what Claude
+Code prints** makes the same report when the extension missed the change.
 
 ## Compatibility
 

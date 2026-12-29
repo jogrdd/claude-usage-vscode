@@ -1,6 +1,6 @@
 // Claude Usage — usage % vs elapsed-time % for the 5h and weekly windows.
 import * as vscode from 'vscode';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -22,7 +22,9 @@ import type { Level, StatusParts, Thresholds, UsageData, WindowKey } from './usa
 import { SharedCache, sharedFetch, shownError } from './sharedCache';
 import type { SharedState, WindowFetches } from './sharedCache';
 import { DEBUG_LOG_ARG, UsageRequester } from './cliUsage';
-import type { ClaudeRun } from './cliUsage';
+import type { Attempt, ClaudeRun } from './cliUsage';
+import { alertCodes, checkFormat, formatReport, newIssueUrl, reportedUrl } from './formatCheck';
+import type { FormatCode, FormatReport } from './formatCheck';
 import { entryLine, entryText, entryTime } from './requestLog';
 import {
   DEFAULT_SETTINGS,
@@ -35,7 +37,14 @@ import {
   writeSettings,
 } from './testProxy';
 import { registerTestProxyCommands } from './testProxyCommands';
-import { SHOW_ERROR_COMMAND, SHOW_ERROR_LINK, mdText, statusItem } from './statusBar';
+import {
+  FORMAT_COMMANDS,
+  SHOW_ERROR_COMMAND,
+  SHOW_ERROR_LINK,
+  formatItem,
+  mdText,
+  statusItem,
+} from './statusBar';
 import type { ItemContext } from './statusBar';
 import { GLIDE_TIMING } from './glide';
 import { viewDesign } from './view';
@@ -67,6 +76,8 @@ const REPORTED_ZONE_KEY = 'reportedTimeZone';
 
 let ctx: vscode.ExtensionContext;
 let statusItems: vscode.StatusBarItem[] = [];
+/** Says that Claude Code changed what it prints; hidden otherwise. */
+let formatStatus: vscode.StatusBarItem | undefined;
 let view: vscode.WebviewView | undefined;
 let lastData: UsageData | null = null;
 /** When each window of lastData was read. */
@@ -111,20 +122,53 @@ function claudeConfigDir(): string {
   return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 }
 
+interface ClaudeBinary {
+  bin: string;
+  /** The version of the Claude Code extension that ships it; absent when it comes from elsewhere. */
+  version?: string;
+  /** The Claude Code extension is installed, without the binary where it is expected. */
+  missing?: boolean;
+}
+
 /**
  * The `claude` binary: the one set in the settings, else the one the Claude Code extension
  * ships, else whichever `claude` is on the PATH.
  */
-function claudeBinary(): string {
+function claudeBinary(): ClaudeBinary {
   const configured = cfg<string>('claudePath')?.trim();
-  if (configured) return configured.replace(/^~(?=$|[\\/])/, os.homedir());
+  if (configured) return { bin: configured.replace(/^~(?=$|[\\/])/, os.homedir()) };
   const ext = vscode.extensions.getExtension(CLAUDE_CODE_EXTENSION);
-  if (ext) {
-    const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
-    const bin = path.join(ext.extensionPath, 'resources', 'native-binary', exe);
-    if (fs.existsSync(bin)) return bin;
+  if (!ext) return { bin: 'claude' };
+  const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const bin = path.join(ext.extensionPath, 'resources', 'native-binary', exe);
+  if (!fs.existsSync(bin)) return { bin: 'claude', missing: true };
+  return { bin, version: (ext.packageJSON as { version?: string }).version };
+}
+
+/** The version `bin` gives; null if it gives none. */
+function askVersion(bin: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(bin, ['--version'], { timeout: 5000, windowsHide: true }, (_, stdout) =>
+      resolve(/^\d+\.\d+\.\d+\S*/.exec(stdout)?.[0] ?? null),
+    );
+  });
+}
+
+/** Asks Claude Code for the usage, and checks that it still prints what the extension reads. */
+async function attemptUsage(): Promise<Attempt> {
+  const { bin, version, missing } = claudeBinary();
+  const attempt = await requester.attempt(bin);
+  let known = version ?? null;
+  let format = checkFormat(attempt, known, missing);
+  // The version matters only when something is amiss: a `claude` from elsewhere is then asked,
+  // unless it does not run or the test proxy answers in its place. Without the debug log, the
+  // check needs the version to tell.
+  const amiss = format.issues.length > 0 || !attempt.command.includes(DEBUG_LOG_ARG);
+  if (!known && amiss && attempt.run && !proxyOn) {
+    known = await askVersion(bin);
+    format = checkFormat(attempt, known, missing);
   }
-  return 'claude';
+  return { ...attempt, format };
 }
 
 function notFoundMessage(bin: string): string {
@@ -222,7 +266,7 @@ function adopt(state: SharedState): void {
 async function fetchUsage(force = false): Promise<void> {
   const baseMs = pollMs();
   const minAgeMs = force ? FORCED_MIN_AGE_MS : baseMs;
-  const host = { readState, attempt: () => requester.attempt(claudeBinary()) };
+  const host = { readState, attempt: attemptUsage };
   const state = await sharedFetch(shared, host, { force, minAgeMs, baseMs, now: Date.now() });
   if (!state) return;
   adopt(state);
@@ -382,10 +426,10 @@ const LEVEL_COLOR: Record<Level, string | undefined> = {
 };
 
 // ---------- rendering ----------
-/** A tooltip whose links may run only the command that opens the error file. */
+/** A tooltip whose links may run only the commands that show the error or report a change. */
 function tooltip(markdown: string): vscode.MarkdownString {
   const md = new vscode.MarkdownString(markdown);
-  md.isTrusted = { enabledCommands: [SHOW_ERROR_COMMAND] };
+  md.isTrusted = { enabledCommands: [SHOW_ERROR_COMMAND, ...Object.values(FORMAT_COMMANDS)] };
   return md;
 }
 
@@ -420,6 +464,117 @@ async function showRequestLog(): Promise<void> {
   const uri = vscode.Uri.from({ scheme: LOG_SCHEME, path: `/Request ${time}.txt` });
   logTexts.set(uri.toString(), entryText(picked.entry));
   await vscode.window.showTextDocument(uri, { preview: true });
+}
+
+/** The address of the project's issues. */
+function issuesUrl(): string {
+  return (ctx.extension.packageJSON as { bugs: { url: string } }).bugs.url;
+}
+
+/** What the format alert is about; empty when it does not show. */
+function shownFormatCodes(): FormatCode[] {
+  const codes = alertCodes(lastState?.format);
+  return codes.length && !shared.ignoresFormat(lastState?.format?.version ?? null) ? codes : [];
+}
+
+/**
+ * The report about what the extension cannot read, seen in the last request that shows it, else
+ * in the last one: the user may also report what was not detected.
+ */
+async function currentReport(): Promise<FormatReport> {
+  const codes = alertCodes(lastState?.format);
+  const runs = shared.log.list().filter((e) => e.type === 'run');
+  const { bin, version: shipped } = claudeBinary();
+  const version = lastState?.format?.version ?? shipped ?? (proxyOn ? null : await askVersion(bin));
+  const shows = runs.find((run) =>
+    checkFormat(run, version).issues.some(({ code }) => codes.includes(code)),
+  );
+  return formatReport(codes, shows ?? runs[0] ?? null, {
+    extensionVersion: (ctx.extension.packageJSON as { version: string }).version,
+    claudeVersion: version,
+    vscodeVersion: vscode.version,
+    system: `${process.platform} ${process.arch}${vscode.env.remoteName ? ` (${vscode.env.remoteName})` : ''}`,
+    home: os.homedir(),
+    userName: os.userInfo().username,
+  });
+}
+
+/** Opens GitHub's new issue page, filled with the report: the user reads it, then sends it. */
+async function reportFormatChange(): Promise<void> {
+  const url = newIssueUrl(issuesUrl(), await currentReport());
+  // As a Uri, VS Code would encode the address again, and GitHub would misread it: its openExternal
+  // also takes a string, which it leaves as is.
+  const opened = await vscode.env.openExternal(url as unknown as vscode.Uri);
+  if (!opened) await copyFormatReport();
+}
+
+/** Shows the report as it would be sent. */
+async function viewFormatReport(): Promise<void> {
+  const { title, body } = await currentReport();
+  const uri = vscode.Uri.from({
+    scheme: LOG_SCHEME,
+    path: `/Report ${new Date().toISOString()}.md`,
+  });
+  logTexts.set(uri.toString(), `# ${title}\n\n${body}`);
+  await vscode.window.showTextDocument(uri, { preview: true });
+}
+
+async function copyFormatReport(): Promise<void> {
+  const { title, body } = await currentReport();
+  await vscode.env.clipboard.writeText(`${title}\n\n${body}`);
+  const open = 'Open GitHub issues';
+  const chosen = await vscode.window.showInformationMessage(
+    'Claude Usage: report copied. Paste it in a new GitHub issue.',
+    open,
+  );
+  if (chosen === open) await vscode.env.openExternal(vscode.Uri.parse(`${issuesUrl()}/new`));
+}
+
+/** Hides the format alert in every window until Claude Code has another version. */
+function ignoreFormatChange(): void {
+  shared.ignoreFormat(lastState?.format?.version ?? null);
+  render();
+}
+
+/** Offers what the alert's tooltip does, for the keyboard and for what was not detected. */
+async function formatChangeMenu(): Promise<void> {
+  const items: (vscode.QuickPickItem & { run: () => void | Promise<void> })[] = [
+    {
+      label: '$(github) Report on GitHub',
+      detail: 'Opens a filled issue to review and send',
+      run: reportFormatChange,
+    },
+    { label: '$(eye) View the report', detail: 'Shows what would be sent', run: viewFormatReport },
+    {
+      label: '$(copy) Copy the report',
+      detail: 'To paste it in an issue yourself',
+      run: copyFormatReport,
+    },
+    ...(shownFormatCodes().length
+      ? [
+          {
+            label: '$(bell-slash) Ignore for this version',
+            detail: 'Until Claude Code is updated',
+            run: ignoreFormatChange,
+          },
+        ]
+      : []),
+  ];
+  const picked = await vscode.window.showQuickPick(items, {
+    title: 'Claude Usage: report a change in what Claude Code prints',
+  });
+  await picked?.run();
+}
+
+/** Shows the format alert, or hides it when there is none or while the preview runs. */
+function renderFormatAlert(): void {
+  const codes = preview ? [] : shownFormatCodes();
+  if (!codes.length) return formatStatus?.hide();
+  const content = formatItem(codes, lastState?.format?.version ?? null, reportedUrl(issuesUrl()));
+  if (!formatStatus) return;
+  formatStatus.text = content.text;
+  formatStatus.tooltip = tooltip(content.tooltip);
+  formatStatus.show();
 }
 
 /** The error, with the time left before the next request while the pause after failures lasts. */
@@ -490,6 +645,8 @@ function render(): void {
     item.tooltip = tooltip(content.tooltip);
     item.show();
   });
+
+  renderFormatAlert();
 
   if (view)
     void view.webview.postMessage({
@@ -628,6 +785,7 @@ function schedule(): void {
  */
 function createStatusItems(): void {
   statusItems.forEach((it) => it.dispose());
+  formatStatus?.dispose();
   const side = cfg<string>('statusBar.alignment') === 'left' ? 'left' : 'right';
   const alignment =
     side === 'left' ? vscode.StatusBarAlignment.Left : vscode.StatusBarAlignment.Right;
@@ -642,6 +800,14 @@ function createStatusItems(): void {
     it.command = 'claudeUsage.refresh';
     return it;
   });
+  formatStatus = vscode.window.createStatusBarItem(
+    `claudeUsage.format.${side}.${priority}`,
+    alignment,
+    priority + 0.05,
+  );
+  formatStatus.name = 'Claude Usage (format change)';
+  formatStatus.command = FORMAT_COMMANDS.menu;
+  formatStatus.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -652,6 +818,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     { dispose: () => statusItems.forEach((it) => it.dispose()) },
+    { dispose: () => formatStatus?.dispose() },
     vscode.commands.registerCommand('claudeUsage.refresh', () => {
       if (preview) return stopPreview();
       return fetchUsage(true);
@@ -660,6 +827,11 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('claudeUsage.chooseBarStyle', chooseBarStyle),
     vscode.commands.registerCommand(SHOW_ERROR_COMMAND, showLastError),
     vscode.commands.registerCommand('claudeUsage.showRequestLog', showRequestLog),
+    vscode.commands.registerCommand(FORMAT_COMMANDS.menu, formatChangeMenu),
+    vscode.commands.registerCommand(FORMAT_COMMANDS.report, reportFormatChange),
+    vscode.commands.registerCommand(FORMAT_COMMANDS.view, viewFormatReport),
+    vscode.commands.registerCommand(FORMAT_COMMANDS.copy, copyFormatReport),
+    vscode.commands.registerCommand(FORMAT_COMMANDS.ignore, ignoreFormatChange),
     vscode.workspace.registerTextDocumentContentProvider(LOG_SCHEME, {
       provideTextDocumentContent: (uri) => logTexts.get(uri.toString()) ?? '',
     }),
