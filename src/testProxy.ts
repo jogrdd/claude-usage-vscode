@@ -27,6 +27,12 @@ export const SCENARIOS = [
     detail: 'A success result with the last usage saved: the endpoint could not be reached',
   },
   {
+    id: 'rateLimited',
+    label: 'Rate limited',
+    detail:
+      'The endpoint refused the request, not to be asked again for 60 s: the last usage saved',
+  },
+  {
     id: 'noUsage',
     label: 'Answer without usage',
     detail: 'The endpoint answered, without usage: the last usage saved',
@@ -288,6 +294,11 @@ function loggedRun(
       return report('Usage read answered from a snapshot; endpoint not asked');
     case 'endpointFailed':
       return report('Failed to load usage data: connect ECONNREFUSED 127.0.0.1:9');
+    case 'rateLimited':
+      return report(
+        'fetchUtilization: 429 remembered for this bearer; not asking again for 60s',
+        'Failed to load usage data: Request failed with status code 429',
+      );
     case 'noUsage':
       return report(
         FRESH_LINE,

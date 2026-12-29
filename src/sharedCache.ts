@@ -27,6 +27,8 @@ export interface SharedState {
   resetPassed: WindowKey[];
   /** Error of the last request, null if it succeeded. */
   error: string | null;
+  /** Whether that error is the endpoint's rate limit (see shownError). */
+  rateLimited: boolean;
   /** After a failure, no window makes a scheduled request before this time. */
   backoffUntil: number;
   /** Failures in a row: each one lengthens the pause. 0 once a request succeeds. */
@@ -45,12 +47,28 @@ export function backoffDelay(count: number, baseMs: number): number {
   return Math.min(baseMs * BACKOFF_FACTOR ** Math.max(0, count - 1), BACKOFF_MAX_MS);
 }
 
+/** A rate limit is not shown as an error while the usage was younger than this when it hit. */
+export const RATE_LIMIT_GRACE_MS = 10 * 60_000;
+
+/**
+ * The error to show the user, null if none. A rate limit usually ends by itself, so it stays
+ * silent while the usage shown is recent. The age is the one at the request, not the current one:
+ * else, at the default poll interval, a lone refusal would show for the few seconds between the
+ * end of the grace and the next request.
+ */
+export function shownError(state: SharedState): string | null {
+  const times = Object.values(state.fetched).map((f) => f.at);
+  const recent = times.length > 0 && state.attemptAt - Math.min(...times) < RATE_LIMIT_GRACE_MS;
+  return state.rateLimited && recent ? null : state.error;
+}
+
 /**
  * The state after a request made at `attemptAt`, from the state before it and the request's
  * outcome: the usage read, or why there is none. A failure keeps the usage received before, when
  * each window's was read and which windows' reset had passed, adding those of an answer where
- * every window's had, and makes every window wait longer after each failure in a row. A window's
- * time never moves back: a reading older than the usage shown keeps the time shown.
+ * every window's had, and makes every window wait longer after each failure in a row, and at
+ * least until Claude Code asks a rate-limited endpoint again, within an hour. A window's time
+ * never moves back: a reading older than the usage shown keeps the time shown.
  *
  * In a reading where one window's reset time has passed, that window keeps what it had and is
  * marked as such. As the answer is then inconsistent, another window takes its usage only when it
@@ -66,6 +84,7 @@ export function nextState(
 ): SharedState {
   if ('error' in outcome) {
     const failureCount = (prev?.failureCount ?? 0) + 1;
+    const retryAt = Math.min(outcome.rateLimited?.retryAt ?? 0, attemptAt + BACKOFF_MAX_MS);
     return {
       attemptAt,
       data: prev?.data ?? null,
@@ -74,7 +93,8 @@ export function nextState(
         (key) => prev?.resetPassed.includes(key) || outcome.resetPassed?.includes(key),
       ),
       error: outcome.error,
-      backoffUntil: attemptAt + backoffDelay(failureCount, baseMs),
+      rateLimited: !!outcome.rateLimited,
+      backoffUntil: Math.max(attemptAt + backoffDelay(failureCount, baseMs), retryAt),
       failureCount,
     };
   }
@@ -114,6 +134,7 @@ export function nextState(
       (key) => key === passed || (!outcome.data[key] && prev?.resetPassed.includes(key)),
     ),
     error: null,
+    rateLimited: false,
     backoffUntil: 0,
     failureCount: 0,
   };
@@ -222,6 +243,8 @@ export function fromFile(v: unknown): SharedState | null {
     // Files written by earlier versions lack it.
     resetPassed: WINDOWS.map((w) => w.key).filter((key) => passed.includes(key)),
     error: typeof f.error === 'string' ? f.error : null,
+    // Files written by earlier versions lack it.
+    rateLimited: f.rateLimited === true,
     backoffUntil,
     // Files written before 0.1.1 lack it.
     failureCount: typeof f.failureCount === 'number' ? f.failureCount : 0,

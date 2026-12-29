@@ -10,6 +10,7 @@ import {
   backoffDelay,
   isFresh,
   nextState,
+  shownError,
   toFile,
 } from '../src/sharedCache.ts';
 import type { SharedState } from '../src/sharedCache.ts';
@@ -22,6 +23,7 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   fetched: { five_hour: { at: NOW, unconfirmed: false } },
   resetPassed: [],
   error: null,
+  rateLimited: false,
   backoffUntil: 0,
   failureCount: 0,
   ...over,
@@ -101,6 +103,7 @@ describe('nextState', () => {
       fetched: { five_hour: { at: LATER - 37_000, unconfirmed: false } },
       resetPassed: [],
       error: null,
+      rateLimited: false,
       backoffUntil: 0,
       failureCount: 0,
     });
@@ -160,6 +163,7 @@ describe('nextState', () => {
         fetched,
         resetPassed: [],
         error: 'Claude Code could not refresh the usage.',
+        rateLimited: false,
         backoffUntil: LATER + 3 * MIN,
         failureCount: 2,
       },
@@ -172,6 +176,57 @@ describe('nextState', () => {
     assert.deepEqual(next.fetched, {});
     assert.equal(next.failureCount, 1);
     assert.equal(next.backoffUntil, NOW + 2 * MIN);
+  });
+});
+
+describe('a rate limit', () => {
+  const MIN = 60_000;
+  const LATER = NOW + 10 * MIN;
+  const POLL = 5 * MIN;
+  const refused = (retryAt: number | null): Failure => ({
+    error: 'Usage requests are rate limited.',
+    rateLimited: { retryAt },
+  });
+
+  it('waits until Claude Code asks again, or longer after failures in a row', () => {
+    const first = nextState(state(), refused(LATER + 5 * MIN + 900), LATER, 2 * MIN);
+    assert.equal(first.backoffUntil, LATER + 5 * MIN + 900);
+    const third = nextState(state({ failureCount: 2 }), refused(LATER + 5 * MIN), LATER, POLL);
+    assert.equal(third.backoffUntil, LATER + 11.25 * MIN);
+    assert.equal(nextState(state(), refused(null), LATER, POLL).backoffUntil, LATER + POLL);
+  });
+
+  it('never waits more than an hour', () => {
+    const next = nextState(state(), refused(LATER + 24 * 60 * MIN), LATER, POLL);
+    assert.equal(next.backoffUntil, LATER + BACKOFF_MAX_MS);
+  });
+
+  it('shows no error while the usage was under 10 minutes old at the request', () => {
+    const first = nextState(state(), refused(null), NOW + POLL, POLL);
+    assert.equal(shownError(first), null);
+    const second = nextState(first, refused(null), NOW + 2 * POLL, POLL);
+    assert.equal(shownError(second), 'Usage requests are rate limited.');
+  });
+
+  it('shows the error when no usage was ever read', () => {
+    const next = nextState(null, refused(null), NOW, POLL);
+    assert.equal(shownError(next), 'Usage requests are rate limited.');
+  });
+
+  it('goes with the last request: another failure shows at once, a success clears it', () => {
+    const limited = nextState(state(), refused(null), NOW + POLL, POLL);
+    const failed = nextState(limited, { error: 'HTTP 500' }, NOW + POLL + MIN, POLL);
+    assert.equal(shownError(failed), 'HTTP 500');
+    const read: Reading = {
+      data: { five_hour: { utilization: 43, resets_at: null } },
+      fetchedAt: NOW + 2 * POLL,
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: null,
+    };
+    const next = nextState(limited, read, NOW + 2 * POLL, POLL);
+    assert.equal(next.rateLimited, false);
+    assert.equal(shownError(next), null);
   });
 });
 
@@ -191,6 +246,7 @@ describe('nextState with a reset time passed in the answer', () => {
     fetched: { five_hour: at10, seven_day: at10 },
     resetPassed: [],
     error: null,
+    rateLimited: false,
     backoffUntil: 0,
     failureCount: 0,
   };
@@ -216,6 +272,7 @@ describe('nextState with a reset time passed in the answer', () => {
       fetched: { five_hour: at10, seven_day: { at: t('11:30:01'), unconfirmed: true } },
       resetPassed: ['five_hour'],
       error: null,
+      rateLimited: false,
       backoffUntil: 0,
       failureCount: 0,
     });
@@ -368,6 +425,7 @@ describe('nextState with a reset time passed in the answer', () => {
       attemptAt: t('11:30:00'),
       resetPassed: ['five_hour', 'seven_day'],
       error: BOTH_PASSED,
+      rateLimited: false,
       backoffUntil: t('11:30:00') + POLL,
       failureCount: 1,
     });
@@ -444,6 +502,12 @@ describe('SharedCache', () => {
     assert.deepEqual(readdirSync(dir), ['usage-cache.json']);
   });
 
+  it('keeps that the last failure was a rate limit', () => {
+    const written = state({ error: 'Usage requests are rate limited.', rateLimited: true });
+    new SharedCache(dir).write(written);
+    assert.deepEqual(new SharedCache(dir).read(), written);
+  });
+
   it('creates its folder', () => {
     const sub = join(dir, 'a', 'b');
     new SharedCache(sub).write(state());
@@ -496,6 +560,7 @@ describe('SharedCache', () => {
         dataAt: '2026-01-01T11:59:00.000Z',
         dataUnconfirmed: true,
         error: null,
+        rateLimited: false,
         backoffUntil: null,
         failureCount: 0,
       }),
@@ -517,6 +582,7 @@ describe('SharedCache', () => {
         dataAt: null,
         dataUnconfirmed: false,
         error: 'Claude Code /usage timed out.',
+        rateLimited: false,
         backoffUntil: '2026-01-01T12:02:00.000Z',
         failureCount: 1,
       }),
@@ -533,6 +599,7 @@ describe('SharedCache', () => {
         data: { five_hour: { utilization: 42, resets_at: null } },
         dataAt: NOW,
         error: null,
+        rateLimited: false,
         backoffUntil: 0,
       }),
     );

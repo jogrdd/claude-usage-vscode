@@ -74,6 +74,10 @@ its debug log, which tells fresh numbers from saved ones: saved numbers count as
 keeps its time. Numbers another Claude Code read a few seconds earlier show the time they were read. When the log does
 not say, the time reads `fetched ≤ 15:18:07` in the view and `fetched ≥ 3 min ago` on hover.
 
+Anthropic's servers may refuse a request when they get too many for your account. The extension then waits as long as
+Claude Code does, at least `pollSeconds`, and shows a warning only if the usage was already 10 minutes old when the
+request was refused.
+
 The session and the week each keep their own time. When Claude Code answers with a reset time that has already passed,
 that window's numbers are out of date: it keeps its last usage and time, and shows `⚠ reset passed · not updated` in
 place of its reset. The other window still follows the answer, its time marked `≤`. When every reset has passed, the
@@ -86,7 +90,7 @@ that made none; pick one to see everything Claude Code printed.
   A Claude Code too old to print its debug log (`--debug-to-stderr`) still shows the usage, as `fetched ≤`.
 - **Which `claude`**: the one that comes with the Claude Code extension, else `claude` on the PATH. Set
   `claudePath` to use another one.
-- **How often**: every `pollSeconds` (default 120 s), once for all open VS Code windows that use the same Claude login.
+- **How often**: every `pollSeconds` (default 300 s), once for all open VS Code windows that use the same Claude login.
   They share the result through `claude-usage-hpee5o/` in Claude Code's config folder (`~/.claude`, or
   `$CLAUDE_CONFIG_DIR`). Dev containers that mount the same Claude config volume share it too.
 

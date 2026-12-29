@@ -83,6 +83,13 @@ describe('scenarioRun', () => {
     assert.throws(() => read('noUsage'), CANNOT_REFRESH);
   });
 
+  it('fails as rate limited when the endpoint refused the request, for 60 s', () => {
+    assert.throws(() => read('rateLimited'), {
+      message: 'Usage requests are rate limited.',
+      retryAt: END + 60_000,
+    });
+  });
+
   it('reads a silent log as unconfirmed usage', () => {
     const r = read('silentLog');
     assert.equal(r.fetchedAt, END);
@@ -120,6 +127,7 @@ describe('scenarioRun', () => {
       'snapshot',
       'snapshotNoAge',
       'endpointFailed',
+      'rateLimited',
       'noUsage',
       'silentLog',
       'signedOut',

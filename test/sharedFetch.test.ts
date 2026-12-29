@@ -18,6 +18,7 @@ const state = (over: Partial<SharedState> = {}): SharedState => ({
   fetched: { five_hour: { at: NOW - 5 * MIN, unconfirmed: false } },
   resetPassed: [],
   error: null,
+  rateLimited: false,
   backoffUntil: 0,
   failureCount: 0,
   ...over,
