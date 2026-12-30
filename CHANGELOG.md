@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-30
+
 ### Added
 
 - Status bar alert when Claude Code changes what it prints in a way the extension cannot read.
