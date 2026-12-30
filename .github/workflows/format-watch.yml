@@ -1,0 +1,72 @@
+# Checks each day that the latest Claude Code still gives what the extension reads, and keeps one
+# issue about what it no longer does. It uses no Claude login: see CONTRIBUTING.md for its limits.
+name: Format watch
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      simulate:
+        description: Report a made-up finding, to try the issue; the next run closes it
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: format-watch
+
+jobs:
+  # Runs Claude Code, so without any right to write.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      findings: ${{ steps.check.outputs.findings }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Unpacked rather than installed: none of their scripts run.
+      - name: Download Claude Code and the Agent SDK
+        working-directory: ${{ runner.temp }}
+        run: |
+          for package in claude-code-linux-x64 claude-agent-sdk; do
+            mkdir "$package"
+            npm pack --silent --pack-destination "$package" "@anthropic-ai/$package@latest"
+            tar -xzf "$package"/*.tgz -C "$package"
+          done
+      - name: Check
+        id: check
+        run: >-
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/watch-check.ts
+          "$RUNNER_TEMP/claude-code-linux-x64/package/claude"
+          "$RUNNER_TEMP/claude-agent-sdk/package"
+
+  issue:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Open, update or close the issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          FINDINGS: ${{ inputs.simulate && '[{"id":"simulated","summary":"Simulated finding"}]' || needs.check.outputs.findings }}
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/watch-issue.ts
