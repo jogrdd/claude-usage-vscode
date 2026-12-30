@@ -153,6 +153,58 @@ describe('checkFormat', () => {
   });
 });
 
+describe('checkFormat with JSON', () => {
+  const json = (five_hour: object | null, seven_day: object | null, ...debug: string[]) =>
+    ran(
+      JSON.stringify({
+        type: 'control_response',
+        response: {
+          subtype: 'success',
+          response: { rate_limits_available: true, rate_limits: { five_hour, seven_day } },
+        },
+      }),
+      log(...debug),
+    );
+  const five = { utilization: 5, resets_at: '2026-12-29T13:00:00+00:00' };
+  const week = { utilization: 25, resets_at: '2026-12-31T23:00:00+00:00' };
+
+  it('finds nothing in what Claude Code answers today, refreshed or not', () => {
+    assert.deepEqual(issues(json(five, week, FRESH)), []);
+    assert.deepEqual(issues(json({ utilization: 0, resets_at: null }, null, FRESH)), []);
+    assert.deepEqual(issues(json(five, week, ...REFUSED)), []);
+    assert.equal(checkFormat(json(five, week, FRESH), V).answered, true);
+  });
+
+  it('finds a reset time missing or too far, and usage nothing dates', () => {
+    assert.deepEqual(issues(json({ ...five, resets_at: null }, week, FRESH)), ['session-reset']);
+    const late = { ...week, resets_at: '2027-02-01T00:00:00Z' };
+    assert.deepEqual(issues(json(five, late, FRESH)), ['week-reset']);
+    assert.deepEqual(issues(json(five, week, 'Plan usage loaded')), ['freshness']);
+    assert.deepEqual(issues(json(five, week, 'Plan usage loaded'), '2.1.300'), []);
+  });
+
+  it('reports the windows it read, and why the JSON was not enough', () => {
+    const ctx = {
+      extensionVersion: 'x',
+      claudeVersion: V,
+      vscodeVersion: 'x',
+      system: 'x',
+      home: '/home/jane',
+      userName: 'jane',
+    };
+    const read = formatReport([], json(five, { ...week, secret: 1 }, FRESH), ctx).body;
+    assert.ok(
+      read.includes('five_hour: {"utilization":5,"resets_at":"2026-12-29T13:00:00+00:00"}'),
+    );
+    assert.ok(!read.includes('secret'));
+    const unread = { command: '', error: 'no window', run: json(null, null).run! };
+    const text = answer(report(SESSION, WEEK), FRESH);
+    const { body } = formatReport([], { ...text, unread: unread as CheckedRun['unread'] }, ctx);
+    assert.ok(body.includes('Usage as JSON: no window\nfive_hour: null\n'));
+    assert.ok(body.includes(SESSION));
+  });
+});
+
 describe('isOldVersion', () => {
   it('compares each part as a number', () => {
     for (const v of ['2.1.336', '2.0.999', '1.9.0']) assert.equal(isOldVersion(v), true, v);

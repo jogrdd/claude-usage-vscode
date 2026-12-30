@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEBUG_LOG_ARG, parseUsageText, readUsage } from '../src/cliUsage.ts';
+import {
+  DEBUG_LOG_ARG,
+  UsageRequester,
+  parseUsageText,
+  readUsage,
+  readUsageJson,
+} from '../src/cliUsage.ts';
 import { checkFormat } from '../src/formatCheck.ts';
 import {
   CUSTOM_STDERR,
@@ -106,6 +112,47 @@ describe('scenarioRun', () => {
     ]);
   });
 
+  it('answers a request for JSON with the usage of the report, and the same log', () => {
+    const over = { sessionUsed: 40, sessionReset: Date.parse('2026-12-06T18:18:00Z') };
+    for (const scenario of ['success', 'snapshot', 'silentLog'] as const) {
+      const json = scenarioRun(scenario, settings(over), CALL, 'UTC', '/nowhere', true, true);
+      const { data, ...rest } = readUsageJson(json.stdout, json.stderr, END);
+      const text = read(scenario, over);
+      assert.deepEqual({ ...rest, data: { ...data } }, text, scenario);
+    }
+  });
+
+  it('gives what the requester makes of each scenario, asked for JSON then for the text', async () => {
+    const outcomes: Partial<Record<SimulatedScenario, string>> = {};
+    for (const scenario of [
+      'success',
+      'rateLimited',
+      'formatChanged',
+      'textOnly',
+      'oldClaude',
+      'signedOut',
+    ] as const) {
+      const asked: string[] = [];
+      const requester = new UsageRequester((_, args, input) => {
+        asked.push(input ? 'json' : 'text');
+        const withLog = args.includes(DEBUG_LOG_ARG);
+        const r = scenarioRun(scenario, settings(), CALL, 'UTC', '/nowhere', withLog, !!input);
+        return Promise.resolve({ ...r, endedAt: END });
+      });
+      const { outcome } = await requester.attempt('claude');
+      outcomes[scenario] =
+        `${asked.join(' ')}: ${'error' in outcome ? outcome.error : outcome.kind}`;
+    }
+    assert.deepEqual(outcomes, {
+      success: 'json: fresh',
+      rateLimited: 'json: Usage requests are rate limited.',
+      formatChanged: 'json text: unconfirmed',
+      textOnly: 'json text: fresh',
+      oldClaude: 'json json text: unconfirmed',
+      signedOut: 'json text: Claude Code /usage failed: Invalid API key · Please run /login',
+    });
+  });
+
   it('refuses the debug log as an old Claude Code does: code 1 and only the error line', () => {
     assert.deepEqual(run('oldClaude'), {
       code: 1,
@@ -141,6 +188,7 @@ describe('scenarioRun', () => {
       'noUsage',
       'silentLog',
       'formatChanged',
+      'textOnly',
       'signedOut',
       'timedOut',
     ];

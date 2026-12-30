@@ -1,13 +1,17 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  JSON_REQUEST,
+  JsonUnreadableError,
   UsageRequester,
   commandLine,
   errorReport,
   failureFrom,
   parseReset,
+  parseUsageJson,
   parseUsageText,
   readUsage,
+  readUsageJson,
   resultMessage,
   stderrMessage,
   usageArgs,
@@ -453,7 +457,7 @@ describe('UsageRequester', () => {
       endedAt += 1000;
       return Promise.resolve({ ...next, endedAt });
     };
-    return { calls, requester: new UsageRequester(runner, () => START) };
+    return { calls, requester: new UsageRequester(runner, () => START, false) };
   }
 
   it('makes a single run, with the debug log, when Claude Code knows it', async () => {
@@ -693,5 +697,189 @@ describe('failureFrom', () => {
     assert.deepEqual(failureFrom(new Error('Claude Code /usage timed out.')), {
       error: 'Claude Code /usage timed out.',
     });
+  });
+});
+
+/** The `rate_limits` of a JSON answer (Claude Code 2.1.358), without what is not read. */
+const LIMITS = {
+  five_hour: {
+    utilization: 4,
+    resets_at: '2026-12-04T19:09:59.700+00:00',
+    utilization_precise: 3.8,
+  },
+  seven_day: { utilization: 6, resets_at: '2026-12-10T23:00:00+00:00', utilization_precise: 5.6 },
+  seven_day_opus: null,
+};
+const LIMITS_READ = {
+  five_hour: { utilization: 4, resets_at: iso('2026-12-04T19:10:00Z') },
+  seven_day: { utilization: 6, resets_at: iso('2026-12-10T23:00:00Z') },
+};
+const controlResponse = (response: object) =>
+  `${JSON.stringify({ type: 'control_response', response })}\n`;
+const jsonAnswer = (rate_limits: unknown, rate_limits_available = true) =>
+  controlResponse({
+    subtype: 'success',
+    request_id: 'usage',
+    response: { subscription_type: 'pro', rate_limits_available, rate_limits },
+  });
+const UNSUPPORTED = controlResponse({
+  subtype: 'error',
+  error: 'Unsupported control request subtype: get_usage',
+});
+
+describe('parseUsageJson', () => {
+  it('reads both windows as the report shows them, to the minute', () => {
+    assert.deepEqual(parseUsageJson(LIMITS), LIMITS_READ);
+  });
+
+  it('accepts a window the plan lacks and a session not started', () => {
+    const five_hour = { utilization: 0, resets_at: null };
+    assert.deepEqual(parseUsageJson({ five_hour, seven_day: null }), { five_hour });
+  });
+
+  it('refuses what is not as expected, rather than leave it out', () => {
+    const { seven_day } = LIMITS;
+    for (const limits of [
+      null,
+      {},
+      { seven_day },
+      { five_hour: null, seven_day: null },
+      { five_hour: { used: 4, resets_at: null }, seven_day },
+      { five_hour: { utilization: '4%', resets_at: null }, seven_day },
+      { five_hour: { utilization: 4 }, seven_day },
+      { five_hour: { utilization: 4, resets_at: 'soon' }, seven_day },
+      { five_hour: { utilization: 4, resets_at: 1796411400 }, seven_day },
+    ])
+      assert.throws(() => parseUsageJson(limits), JsonUnreadableError, JSON.stringify(limits));
+  });
+});
+
+describe('readUsageJson', () => {
+  const ended = at('15:18:07');
+
+  it('dates the usage from the debug log, as the text', () => {
+    assert.deepEqual(readUsageJson(jsonAnswer(LIMITS), FRESH, ended), {
+      data: LIMITS_READ,
+      fetchedAt: ended,
+      kind: 'fresh',
+      ageSeconds: null,
+      resetPassed: null,
+    });
+  });
+
+  it('dates the usage from the answer when the debug log does not tell', () => {
+    const dated = { ...LIMITS, seven_day_breakdown: { as_of: '2026-12-04T15:15:07.000+00:00' } };
+    const read = readUsageJson(jsonAnswer(dated), '', ended);
+    assert.equal(read.kind, 'snapshot');
+    assert.equal(read.ageSeconds, 180);
+    assert.equal(read.fetchedAt, ended - 180_000);
+    assert.equal(readUsageJson(jsonAnswer(dated), FRESH, ended).fetchedAt, ended);
+    assert.equal(readUsageJson(jsonAnswer(LIMITS), '', ended).kind, 'unconfirmed');
+  });
+
+  it('fails when the usage given is the last one saved, or none was', () => {
+    const refused = log('Failed to load usage data: Request failed with status code 429');
+    for (const limits of [LIMITS, null])
+      assert.throws(() => readUsageJson(jsonAnswer(limits), refused, ended), {
+        message: 'Usage requests are rate limited.',
+      });
+  });
+
+  it('says when Claude Code does not know the request, unlike when it gives no usage', () => {
+    const unreadable = (stdout: string) => {
+      try {
+        readUsageJson(stdout, FRESH, ended);
+      } catch (e) {
+        if (e instanceof JsonUnreadableError) return e.unsupported;
+      }
+      return null;
+    };
+    assert.equal(unreadable(UNSUPPORTED), true);
+    assert.equal(unreadable(jsonAnswer(null, false)), false);
+    assert.equal(unreadable(SUCCESS), false);
+    assert.equal(unreadable(''), false);
+  });
+});
+
+describe('UsageRequester asking for JSON', () => {
+  const START = at('15:18:05');
+  const ran = (stdout: string, stderr = FRESH) => ({ code: 0, signal: null, stdout, stderr });
+  const text = ran(SUCCESS);
+  const unknownOption = (option: string) => ({
+    code: 1,
+    signal: null,
+    stdout: '',
+    stderr: `error: unknown option '${option}'\n`,
+  });
+
+  /** A requester answered by the given runs in turn, and what it asked, e.g. `json+log`. */
+  function fake(...runs: (Omit<ClaudeRun, 'endedAt'> | Error)[]) {
+    const asked: string[] = [];
+    const runner: UsageRunner = (_, args, input) => {
+      assert.equal(args.includes('stream-json'), input === JSON_REQUEST);
+      asked.push((input ? 'json' : 'text') + (args.includes('--debug-to-stderr') ? '+log' : ''));
+      const next = runs.shift();
+      assert.ok(next, 'no run left');
+      if (next instanceof Error) return Promise.reject(next);
+      return Promise.resolve({ ...next, endedAt: START + 1000 });
+    };
+    return { asked, requester: new UsageRequester(runner, () => START) };
+  }
+
+  it('makes a single run when the JSON gives the usage', async () => {
+    const { asked, requester } = fake(ran(jsonAnswer(LIMITS)));
+    const attempt = await requester.attempt('claude');
+    assert.deepEqual(asked, ['json+log']);
+    assert.deepEqual('data' in attempt.outcome && attempt.outcome.data, LIMITS_READ);
+    assert.ok(attempt.command.startsWith(`echo '${JSON_REQUEST}' | claude -p --input-format`));
+    assert.ok(!('unread' in attempt) && !('refused' in attempt) && !('unreadable' in attempt));
+  });
+
+  it('asks for the text when the JSON is not readable, and for JSON again next time', async () => {
+    const changed = ran(jsonAnswer({ session: 4 }));
+    const { asked, requester } = fake(changed, text, ran(jsonAnswer(LIMITS)));
+    const attempt = await requester.attempt('claude');
+    assert.equal('data' in attempt.outcome, true);
+    assert.deepEqual(attempt.unread?.run, changed);
+    assert.equal(attempt.unread?.error, 'five_hour not readable');
+    await requester.attempt('claude');
+    assert.deepEqual(asked, ['json+log', 'text+log', 'json+log']);
+  });
+
+  it('asks only for the text once Claude Code does not know the request', async () => {
+    const { asked, requester } = fake(ran(UNSUPPORTED), text, text);
+    await requester.attempt('claude');
+    const later = await requester.attempt('claude');
+    assert.deepEqual(asked, ['json+log', 'text+log', 'text+log']);
+    assert.equal(later.unread, undefined);
+  });
+
+  it('goes without the debug log, then without JSON, with an old Claude Code', async () => {
+    const refusal = unknownOption('--debug-to-stderr');
+    const { asked, requester } = fake(refusal, ran(UNSUPPORTED, ''), ran(SUCCESS, ''));
+    const attempt = await requester.attempt('claude');
+    assert.deepEqual(asked, ['json+log', 'json', 'text']);
+    assert.deepEqual(attempt.refused?.run, refusal);
+    assert.ok(attempt.unread);
+    assert.equal('kind' in attempt.outcome && attempt.outcome.kind, 'unconfirmed');
+  });
+
+  it('asks for the text when an option of the JSON request is refused', async () => {
+    const { asked, requester } = fake(unknownOption('--input-format'), text);
+    assert.equal('data' in (await requester.attempt('claude')).outcome, true);
+    assert.deepEqual(asked, ['json+log', 'text+log']);
+  });
+
+  it('does not run again when the usage could not be refreshed, nor when the run failed', async () => {
+    const refused = log('Failed to load usage data: Request failed with status code 429');
+    for (const run of [
+      ran(jsonAnswer(LIMITS), refused),
+      { code: null, signal: 'SIGTERM' as const, stdout: '', stderr: '' },
+      new Error('Claude Code not found on the PATH.'),
+    ]) {
+      const { asked, requester } = fake(run);
+      assert.equal('error' in (await requester.attempt('claude')).outcome, true);
+      assert.deepEqual(asked, ['json+log']);
+    }
   });
 });

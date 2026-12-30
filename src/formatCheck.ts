@@ -6,13 +6,17 @@ import {
   classifyLog,
   isDebugLine,
   parseReset,
+  parseUsageJson,
+  readUsageJson,
   resultMessage,
+  shownUsage,
   stderrMessage,
+  usageAnswer,
   windowLines,
 } from './cliUsage.ts';
 import type { Attempt } from './cliUsage.ts';
 import { WINDOWS } from './usage.ts';
-import type { WindowKey } from './usage.ts';
+import type { UsageData, WindowKey } from './usage.ts';
 
 /** What can no longer be read, with the words that name it in the alert and the report. */
 export const FORMAT_CODES = {
@@ -95,6 +99,9 @@ const CODES: Record<WindowKey, { line: FormatCode; reset: FormatCode }> = {
 /** A reset time further than its window's length by more than this was misread. */
 const RESET_MARGIN_MS = 60 * 60_000;
 
+const isTooFar = (reset: number, seconds: number, now: number): boolean =>
+  reset - now > seconds * 1000 + RESET_MARGIN_MS;
+
 /**
  * What the report's text no longer gives. A plan may lack a limit, so a missing window is an
  * issue only when a line that gives a limit is not one of those known.
@@ -116,15 +123,42 @@ function textIssues(text: string, now: number): FormatIssue[] {
     } else if (line.resets) {
       const reset = parseReset(line.resets, now);
       if (reset == null) issues.push({ code: CODES[key].reset, certain: true });
-      else if (reset - now > seconds * 1000 + RESET_MARGIN_MS)
+      else if (isTooFar(reset, seconds, now))
         issues.push({ code: CODES[key].reset, certain: false });
     } else if (line.used > 0) issues.push({ code: CODES[key].reset, certain: false });
   }
   return issues;
 }
 
+/** What the usage read from JSON says that cannot be right: its other formats fail its reading. */
+function jsonIssues(limits: unknown, now: number): FormatIssue[] {
+  let data: UsageData;
+  try {
+    data = parseUsageJson(limits);
+  } catch {
+    // The text is then asked for, unless the usage could not be refreshed.
+    return [];
+  }
+  return WINDOWS.filter(({ key, seconds }) => {
+    const w = data[key];
+    if (!w) return false;
+    return w.resets_at
+      ? isTooFar(Date.parse(w.resets_at), seconds, now)
+      : Number(w.utilization) > 0;
+  }).map(({ key }) => ({ code: CODES[key].reset, certain: false }));
+}
+
+/** Whether neither the debug log nor the answer tells how fresh the usage given as JSON is. */
+function isUndated(run: { stdout: string; stderr: string }, endedAt: number): boolean {
+  try {
+    return readUsageJson(run.stdout, run.stderr, endedAt).kind === 'unconfirmed';
+  } catch {
+    return false;
+  }
+}
+
 /** What a request's own run tells: an attempt, or its entry in the request log. */
-export type CheckedRun = Pick<Attempt, 'command'> & {
+export type CheckedRun = Pick<Attempt, 'command' | 'unread'> & {
   endedAt: number;
   run?: { code: number | null; signal: string | null; stdout: string; stderr: string };
 };
@@ -143,6 +177,12 @@ export function checkFormat(
   if (!run) return check(binaryMissing ? [{ code: 'binary', certain: false }] : []);
   if (run.signal) return check([]);
   const old = isOldVersion(version);
+  const answer = usageAnswer(run.stdout);
+  if (answer) {
+    const issues = jsonIssues(answer.rate_limits, endedAt);
+    if (!old && isUndated(run, endedAt)) issues.push({ code: 'freshness', certain: false });
+    return check(issues, true);
+  }
   const msg = resultMessage(run.stdout);
   if (!msg) {
     if (run.code === 0) return check([{ code: 'output', certain: false }]);
@@ -240,11 +280,15 @@ const LINES_MAX = 8;
  * The lines of a run that the extension reads, and no others: Claude Code's output also names
  * folders, plugins, skills and MCP servers.
  */
-function evidence({ run }: CheckedRun): string[] {
+function evidence({ run, unread }: CheckedRun): string[] {
   if (!run) return ['(Claude Code could not be started)'];
   const lines = [`Exit: ${run.signal ? `signal ${run.signal}` : `code ${run.code}`}`];
+  if (unread) lines.push(`Usage as JSON: ${unread.error}`);
+  const asked = usageAnswer((unread?.run ?? run).stdout);
+  if (asked) lines.push(...shownUsage(asked));
   const msg = resultMessage(run.stdout);
-  if (!msg) lines.push(`Output: ${run.stdout.trim().split('\n')[0] || '(empty)'}`);
+  if (asked && !unread) lines.push('(no text asked for)');
+  else if (!msg) lines.push(`Output: ${run.stdout.trim().split('\n')[0] || '(empty)'}`);
   else if (typeof msg.result !== 'string')
     lines.push(`Output keys: ${Object.keys(msg).join(', ')}`);
   else {

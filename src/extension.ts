@@ -175,16 +175,19 @@ function notFoundMessage(bin: string): string {
   return `Claude Code not found${bin === 'claude' ? ' on the PATH' : ` at ${bin}`}. Install it, or set claudeUsage.claudePath.`;
 }
 
-/** Runs `claude` with `args`; rejects only if it cannot be started. */
-function runClaudeUsage(bin: string, args: readonly string[]): Promise<ClaudeRun> {
+/** Runs `claude` with `args`, `input` on its standard input; rejects only if it cannot be started. */
+function runClaudeUsage(bin: string, args: readonly string[], input?: string): Promise<ClaudeRun> {
   return new Promise((resolve, reject) => {
-    // stdin closed: otherwise claude waits 3 s for piped input.
     const child = spawn(bin, args, {
       cwd: os.homedir(),
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: 'pipe',
       timeout: USAGE_TIMEOUT_MS,
       windowsHide: true,
     });
+    // Claude Code may stop before it reads its input, such as when it refuses an option.
+    child.stdin.on('error', () => undefined);
+    // Closed at once, even without input: otherwise claude waits 3 s for some.
+    child.stdin.end(input && `${input}\n`);
     let out = '';
     let err = '';
     child.stdout.setEncoding('utf8').on('data', (s: string) => (out += s));
@@ -211,17 +214,21 @@ function devDir(): string {
 }
 
 /** Answers as runClaudeUsage does, with the test proxy's scenario. */
-async function runTestProxy(bin: string, args: readonly string[]): Promise<ClaudeRun> {
+async function runTestProxy(
+  bin: string,
+  args: readonly string[],
+  input?: string,
+): Promise<ClaudeRun> {
   const settings = readSettings(devDir());
   const { scenario } = settings;
-  if (scenario === 'passthrough') return runClaudeUsage(bin, args);
+  if (scenario === 'passthrough') return runClaudeUsage(bin, args, input);
   const callAt = Date.now();
   await new Promise((resolve) => setTimeout(resolve, answerDelay(Math.random())));
   if (scenario === 'notFound') throw new Error(notFoundMessage(bin));
   // Claude Code prints its times in the zone of the extension host, whose environment it gets.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const withDebugLog = args.includes(DEBUG_LOG_ARG);
-  const run = scenarioRun(scenario, settings, callAt, zone, devDir(), withDebugLog);
+  const run = scenarioRun(scenario, settings, callAt, zone, devDir(), withDebugLog, !!input);
   return { ...run, endedAt: Date.now() };
 }
 

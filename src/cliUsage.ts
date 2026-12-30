@@ -1,26 +1,52 @@
-// Reads the plan usage from the output of `claude -p /usage`: no `vscode` import, so it can be
-// unit-tested with plain Node.
+// Asks Claude Code for the plan usage, as JSON or else as the text of `/usage`, and reads its
+// answer: no `vscode` import, so it can be unit-tested with plain Node.
 import type { FormatCheck } from './formatCheck';
-import type { UsageData, WindowKey } from './usage';
+import type { UsageData, UsageWindowData, WindowKey } from './usage';
 
 /**
- * Arguments that make Claude Code print its /usage report and exit. /usage is a local command:
- * it sends nothing to the model and costs no usage. A request adds DEBUG_LOG_ARG after them,
- * until Claude Code refuses it.
+ * What every request passes to Claude Code. It adds DEBUG_LOG_ARG after its arguments, until Claude
+ * Code refuses it.
  * - `--no-session-persistence`: no session is added to the user's history at each poll.
  * - `--strict-mcp-config`: the user's MCP servers are not started.
  * - `disableAllHooks`: the user's SessionStart and SessionEnd hooks do not run at each poll.
+ */
+const COMMON_ARGS: readonly string[] = [
+  '--no-session-persistence',
+  '--strict-mcp-config',
+  '--settings',
+  '{"disableAllHooks":true}',
+];
+
+/**
+ * Arguments that make Claude Code print its /usage report and exit. /usage is a local command:
+ * it sends nothing to the model and costs no usage.
  */
 export const USAGE_ARGS: readonly string[] = [
   '-p',
   '/usage',
   '--output-format',
   'json',
-  '--no-session-persistence',
-  '--strict-mcp-config',
-  '--settings',
-  '{"disableAllHooks":true}',
+  ...COMMON_ARGS,
 ];
+
+/**
+ * Arguments that make Claude Code answer JSON_REQUEST, given on its standard input, and exit. Like
+ * /usage, it sends nothing to the model. This is how the Agent SDK and the Claude Code extension
+ * read the usage, through a method the SDK calls experimental: the text stays the fallback.
+ */
+export const JSON_ARGS: readonly string[] = [
+  '-p',
+  '--input-format',
+  'stream-json',
+  '--output-format',
+  'stream-json',
+  '--verbose',
+  ...COMMON_ARGS,
+];
+
+/** The request for the usage; `skip_behaviors` spares the scan of the user's past sessions. */
+export const JSON_REQUEST =
+  '{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage","skip_behaviors":true}}';
 
 /**
  * The debug log tells whether the report holds usage read just now or the last usage Claude Code
@@ -30,9 +56,9 @@ export const USAGE_ARGS: readonly string[] = [
  */
 export const DEBUG_LOG_ARG = '--debug-to-stderr';
 
-/** The arguments of a request for the usage, with or without the debug log. */
-export function usageArgs(debugLog: boolean): string[] {
-  return debugLog ? [...USAGE_ARGS, DEBUG_LOG_ARG] : [...USAGE_ARGS];
+/** The arguments of a request for the usage, with or without the debug log, as JSON or text. */
+export function usageArgs(debugLog: boolean, json = false): string[] {
+  return [...(json ? JSON_ARGS : USAGE_ARGS), ...(debugLog ? [DEBUG_LOG_ARG] : [])];
 }
 
 /** What `claude` run for the usage printed, and how it ended. */
@@ -68,6 +94,9 @@ export function runLines(run: Omit<ClaudeRun, 'endedAt'>): string[] {
   // The report's text, with its line breaks, which the JSON escapes.
   const result = resultMessage(run.stdout)?.result;
   if (typeof result === 'string') lines.push('', '--- Report ---', result.trimEnd());
+  // The usage in the JSON answer, among much that the extension does not read.
+  const usage = usageAnswer(run.stdout);
+  if (usage) lines.push('', '--- Usage ---', ...shownUsage(usage));
   lines.push('', '--- Standard output ---', run.stdout.trimEnd() || '(empty)');
   lines.push('', '--- Standard error ---', run.stderr.trimEnd() || '(empty)');
   return lines;
@@ -177,6 +206,99 @@ export function resultMessage(stdout: string): ResultMessage | null {
   }
 }
 
+/** The answer to JSON_REQUEST, in the parts the extension reads. */
+interface UsageAnswer {
+  rate_limits_available?: unknown;
+  rate_limits?: unknown;
+}
+
+/** The message that answers JSON_REQUEST in the standard output; null if there is none. */
+function controlResponse(
+  stdout: string,
+): { subtype?: string; error?: unknown; response?: unknown } | null {
+  for (const line of stdout.split('\n')) {
+    if (!line.trimStart().startsWith('{')) continue;
+    try {
+      const msg = JSON.parse(line) as { type?: string; response?: object } | null;
+      if (msg?.type === 'control_response' && msg.response) return msg.response;
+    } catch {
+      /* not a message */
+    }
+  }
+  return null;
+}
+
+/** The usage Claude Code gave as JSON; null if it gave none, such as when it printed text. */
+export function usageAnswer(stdout: string): UsageAnswer | null {
+  const answer = controlResponse(stdout);
+  return answer?.subtype === 'success' && isObject(answer.response) ? answer.response : null;
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+const WINDOW_KEYS: readonly WindowKey[] = ['five_hour', 'seven_day'];
+
+/** The parts of an answer that the extension reads, one line each, as they were given. */
+export function shownUsage({ rate_limits: limits }: UsageAnswer): string[] {
+  if (!isObject(limits)) return [`rate_limits: ${JSON.stringify(limits)}`];
+  return [
+    ...WINDOW_KEYS.map((key) => {
+      const w = limits[key];
+      const shown = isObject(w) ? { utilization: w.utilization, resets_at: w.resets_at } : w;
+      return `${key}: ${JSON.stringify(shown)}`;
+    }),
+    `read at: ${JSON.stringify(readAt(limits)?.toISOString())}`,
+  ];
+}
+
+/** When the server gave the usage, which an answer may hold; null if it does not. */
+function readAt(limits: Record<string, unknown>): Date | null {
+  const breakdown = limits.seven_day_breakdown;
+  const at = isObject(breakdown) && typeof breakdown.as_of === 'string' ? breakdown.as_of : '';
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * The JSON answer gives no usage the extension can read: the text may. `unsupported` says that
+ * Claude Code does not know the request.
+ */
+export class JsonUnreadableError extends Error {
+  readonly unsupported: boolean;
+
+  constructor(message: string, unsupported = false) {
+    super(message);
+    this.unsupported = unsupported;
+  }
+}
+
+/**
+ * The usage in the `rate_limits` of an answer. Throws a JsonUnreadableError when a window is not
+ * as expected, unlike one the plan lacks, which is null.
+ */
+export function parseUsageJson(limits: unknown): UsageData {
+  if (!isObject(limits)) throw new JsonUnreadableError('no rate_limits');
+  const data: UsageData = {};
+  for (const key of WINDOW_KEYS) {
+    const w = limits[key];
+    if (w === null) continue;
+    if (!isObject(w) || typeof w.utilization !== 'number' || !('resets_at' in w))
+      throw new JsonUnreadableError(`${key} not readable`);
+    const read: UsageWindowData = { utilization: w.utilization, resets_at: null };
+    if (w.resets_at !== null) {
+      const reset = typeof w.resets_at === 'string' ? Date.parse(w.resets_at) : NaN;
+      if (Number.isNaN(reset)) throw new JsonUnreadableError(`reset of ${key} not readable`);
+      // To the minute, as in the text: the server's resets may fall a fraction of a second off.
+      read.resets_at = new Date(Math.round(reset / 60_000) * 60_000).toISOString();
+    }
+    data[key] = read;
+  }
+  if (!Object.keys(data).length) throw new JsonUnreadableError('no window');
+  return data;
+}
+
 /** The usage read by one run of `claude`. */
 export interface Reading {
   data: UsageData;
@@ -211,6 +333,12 @@ export interface RefusedRun {
   run: Omit<ClaudeRun, 'endedAt'>;
 }
 
+/** A run whose JSON gave no usage, before the request ran again for the text. */
+export interface UnreadRun extends RefusedRun {
+  /** Why it gave none. */
+  error: string;
+}
+
 /**
  * One request for the usage: when it ran, what it ran and what came of it. The command, run and
  * outcome are those of its last run.
@@ -225,55 +353,95 @@ export interface Attempt {
   outcome: Reading | Failure;
   /** The first run, when it refused DEBUG_LOG_ARG. */
   refused?: RefusedRun;
+  /** The run that asked for JSON, when it gave no usage. */
+  unread?: UnreadRun;
   /** Whether what it printed has the formats the extension reads, once checked. */
   format?: FormatCheck;
 }
 
-/** Runs `bin` with `args`; rejects only if it cannot be started. */
-export type UsageRunner = (bin: string, args: readonly string[]) => Promise<ClaudeRun>;
+/** Runs `bin` with `args`, `input` on its standard input; rejects only if it cannot be started. */
+export type UsageRunner = (
+  bin: string,
+  args: readonly string[],
+  input?: string,
+) => Promise<ClaudeRun>;
+
+/** What one run gave. */
+type RunResult = Omit<Attempt, 'startedAt' | 'refused' | 'unread' | 'format'>;
+
+const withoutEnd = ({ code, signal, stdout, stderr }: ClaudeRun): Omit<ClaudeRun, 'endedAt'> => ({
+  code,
+  signal,
+  stdout,
+  stderr,
+});
 
 /**
- * Makes the requests for the usage. Once Claude Code has refused DEBUG_LOG_ARG, every later
- * request runs without it: this lasts as long as the object, which the extension builds once per
- * window, so a reload or a restart tries the option again.
+ * Makes the requests for the usage: as JSON, then as text when the JSON gives none. Once Claude
+ * Code has refused DEBUG_LOG_ARG or said that it does not know the JSON request, every later
+ * request goes without: this lasts as long as the object, which the extension builds once per
+ * window, so a reload or a restart tries them again.
  */
 export class UsageRequester {
   private debugLogRefused = false;
   private readonly runner: UsageRunner;
   private readonly now: () => number;
+  private json: boolean;
 
-  constructor(runner: UsageRunner, now: () => number = Date.now) {
+  /** `json` false asks for the text only. */
+  constructor(runner: UsageRunner, now: () => number = Date.now, json = true) {
     this.runner = runner;
     this.now = now;
+    this.json = json;
   }
 
-  /** Asks `bin` for the usage, with the debug log unless it was refused, and without it then. */
+  /** Asks `bin` for the usage. */
   async attempt(bin: string): Promise<Attempt> {
     const startedAt = this.now();
-    let refused: RefusedRun | undefined;
-    if (!this.debugLogRefused) {
-      const first = await this.runOnce(bin, true);
-      if (!first.run || !refusesDebugLog(first.run)) return { startedAt, ...first };
-      this.debugLogRefused = true;
-      const { code, signal, stdout, stderr } = first.run;
-      refused = { command: first.command, run: { code, signal, stdout, stderr } };
+    const earlier: Pick<Attempt, 'refused' | 'unread'> = {};
+    if (this.json) {
+      const { unreadable, ...result } = await this.runWithLog(bin, true, earlier);
+      if (!unreadable || !result.run) return { startedAt, ...result, ...earlier };
+      if (unreadable.unsupported) this.json = false;
+      const { command, run } = result;
+      earlier.unread = { command, run: withoutEnd(run), error: unreadable.message };
     }
-    return { startedAt, ...(await this.runOnce(bin, false)), ...(refused && { refused }) };
+    // The runs before it are known once it ends.
+    const text = await this.runWithLog(bin, false, earlier);
+    return { startedAt, ...text, ...earlier };
+  }
+
+  /** Runs `bin` with the debug log unless it was refused, and without it then. */
+  private async runWithLog(
+    bin: string,
+    json: boolean,
+    earlier: Pick<Attempt, 'refused'>,
+  ): Promise<RunResult & { unreadable?: JsonUnreadableError }> {
+    if (!this.debugLogRefused) {
+      const first = await this.runOnce(bin, true, json);
+      if (!first.run || !refusesDebugLog(first.run)) return first;
+      this.debugLogRefused = true;
+      earlier.refused = { command: first.command, run: withoutEnd(first.run) };
+    }
+    return this.runOnce(bin, false, json);
   }
 
   /** One run and what came of it; never rejects. */
   private async runOnce(
     bin: string,
     debugLog: boolean,
-  ): Promise<Omit<Attempt, 'startedAt' | 'refused'>> {
-    const args = usageArgs(debugLog);
-    const command = commandLine(bin, args);
+    json: boolean,
+  ): Promise<RunResult & { unreadable?: JsonUnreadableError }> {
+    const args = usageArgs(debugLog, json);
+    const input = json ? JSON_REQUEST : undefined;
+    const command = (input ? `echo '${input}' | ` : '') + commandLine(bin, args);
     let run: ClaudeRun | undefined;
     try {
-      run = await this.runner(bin, args);
-      return { endedAt: run.endedAt, command, run, outcome: usageFrom(run) };
+      run = await this.runner(bin, args, input);
+      return { endedAt: run.endedAt, command, run, outcome: usageFrom(run, json) };
     } catch (e) {
-      return { endedAt: run?.endedAt ?? this.now(), command, run, outcome: failureFrom(e) };
+      const failed = { endedAt: run?.endedAt ?? this.now(), command, run, outcome: failureFrom(e) };
+      return e instanceof JsonUnreadableError ? { ...failed, unreadable: e } : failed;
     }
   }
 }
@@ -340,14 +508,48 @@ export function readUsage(stdout: string, stderr: string, endedAt: number): Read
     const why = firstLine(text) || msg.subtype || 'unknown error';
     throw new Error(`Claude Code /usage failed: ${why}`);
   }
-  const log = classifyLog(stderr);
-  if (log.kind === 'failed') {
-    const limit = rateLimit(stderr);
-    if (!limit) throw new Error('Claude Code could not refresh the usage.');
-    const { waitSeconds } = limit;
-    throw new RateLimitedError(waitSeconds == null ? null : endedAt + waitSeconds * 1000);
+  const log = refreshedLog(stderr, endedAt);
+  return reading(parseUsageText(text, endedAt), log, endedAt);
+}
+
+/**
+ * Reads the usage from the JSON answer of `claude` and when it ended. Throws as readUsage() does,
+ * or a JsonUnreadableError when the text is to be asked for instead.
+ */
+export function readUsageJson(stdout: string, stderr: string, endedAt: number): Reading {
+  const answer = usageAnswer(stdout);
+  if (!answer) {
+    const error = controlResponse(stdout)?.error;
+    if (typeof error !== 'string') throw new JsonUnreadableError('no answer');
+    throw new JsonUnreadableError(error, /unsupported/i.test(error));
   }
-  const data = parseUsageText(text, endedAt);
+  // Signed out, or an API key login: the text says which.
+  if (answer.rate_limits_available !== true) throw new JsonUnreadableError('no plan limits');
+  const log = refreshedLog(stderr, endedAt);
+  const data = parseUsageJson(answer.rate_limits);
+  const at = isObject(answer.rate_limits) ? readAt(answer.rate_limits) : null;
+  // When the log does not tell, the answer may: like a snapshot, it was read some time before.
+  if (log.kind !== 'unconfirmed' || !at) return reading(data, log, endedAt);
+  const ageSeconds = Math.max(0, Math.round((endedAt - at.getTime()) / 1000));
+  return reading(data, { kind: 'snapshot', ageSeconds }, endedAt);
+}
+
+/** What the debug log says of a usage that was refreshed. Throws an Error when it was not. */
+function refreshedLog(stderr: string, endedAt: number): Pick<Reading, 'kind' | 'ageSeconds'> {
+  const { kind, ageSeconds } = classifyLog(stderr);
+  if (kind !== 'failed') return { kind, ageSeconds };
+  const limit = rateLimit(stderr);
+  if (!limit) throw new Error('Claude Code could not refresh the usage.');
+  const { waitSeconds } = limit;
+  throw new RateLimitedError(waitSeconds == null ? null : endedAt + waitSeconds * 1000);
+}
+
+/** The reading of `data`. Throws a ResetPassedError when every window is past its reset time. */
+function reading(
+  data: UsageData,
+  { kind, ageSeconds }: Pick<Reading, 'kind' | 'ageSeconds'>,
+  endedAt: number,
+): Reading {
   const present = WINDOW_NAMES.filter(([key]) => data[key]);
   const passed = present.filter(([key]) => {
     const reset = data[key]?.resets_at;
@@ -357,17 +559,21 @@ export function readUsage(stdout: string, stderr: string, endedAt: number): Read
     throw new ResetPassedError(passed.map(([key]) => key));
   return {
     data,
-    fetchedAt: endedAt - (log.ageSeconds ?? 0) * 1000,
-    kind: log.kind,
-    ageSeconds: log.ageSeconds,
+    fetchedAt: endedAt - (ageSeconds ?? 0) * 1000,
+    kind,
+    ageSeconds,
     resetPassed: passed[0]?.[0] ?? null,
   };
 }
 
-/** The usage in what a run of `claude` printed. Throws an Error that says why there is none. */
-export function usageFrom(run: ClaudeRun): Reading {
+/**
+ * The usage in what a run of `claude` printed, asked for as JSON or as text. Throws an Error that
+ * says why there is none.
+ */
+export function usageFrom(run: ClaudeRun, json = false): Reading {
   // The timeout kills the process with SIGTERM.
   if (run.signal === 'SIGTERM') throw new Error('Claude Code /usage timed out.');
+  if (json) return readUsageJson(run.stdout, run.stderr, run.endedAt);
   // A failure still prints its JSON result when it can: then the parser reports it.
   if (run.code !== 0 && !run.stdout.trim()) {
     // The debug log fills the standard error: the reason is the first line outside it.

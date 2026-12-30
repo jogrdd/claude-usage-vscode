@@ -239,6 +239,21 @@ ${stdout}
     );
   });
 
+  it('names each run of a request asked for JSON then for the text', () => {
+    const run = { code: 0, signal: null, stdout: '{}', stderr: '' };
+    const unread = { command: 'claude -p --verbose', run, error: 'no answer' };
+    const headings = (e: RunEntry) => entryText(e).match(/^Run .*/gm);
+    assert.deepEqual(headings({ ...success, unread }), [
+      'Run 1, no usage as JSON: no answer',
+      'Run 2, as text',
+    ]);
+    assert.deepEqual(headings({ ...retried, unread }), [
+      'Run 1, refused --debug-to-stderr',
+      'Run 2, no usage as JSON: no answer',
+      'Run 3, as text, without --debug-to-stderr',
+    ]);
+  });
+
   it('holds the time and reason of an ignored request', () => {
     assert.equal(
       entryText({ type: 'ignored', at: T, reason: 'recent', requestAt: T - 5000 }),

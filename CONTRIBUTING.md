@@ -35,7 +35,7 @@ The test proxy commands are declared in `package.json` for the Extension Develop
 
 ### Test proxy
 
-In the Extension Development Host, the extension does not run `claude`: a test proxy answers each `/usage` request, 0.5 to 1.5 s later, with the scenario chosen through **Claude Usage (test proxy): Choose scenario**. Everything after the run is the code that runs in use. A beaker icon in the status bar marks this mode, and the tooltip names the scenario. Choosing a scenario makes no request: click the status bar to make one. Except in passthrough, usage is requested every 20 s; **Set poll interval** changes it (whole seconds, 10 or more; empty for 20 s). Passthrough requests it at the `claudeUsage.pollSeconds` setting, as in use.
+In the Extension Development Host, the extension does not run `claude`: a test proxy answers each `/usage` request, 0.5 to 1.5 s later, with the scenario chosen through **Claude Usage (test proxy): Choose scenario**. Like Claude Code, it answers as JSON or as the text of `/usage`, whichever the extension asks for. Everything after the run is the code that runs in use. A beaker icon in the status bar marks this mode, and the tooltip names the scenario. Choosing a scenario makes no request: click the status bar to make one. Except in passthrough, usage is requested every 20 s; **Set poll interval** changes it (whole seconds, 10 or more; empty for 20 s). Passthrough requests it at the `claudeUsage.pollSeconds` setting, as in use.
 
 | Scenario             | What the proxy answers                                                                       |
 | -------------------- | -------------------------------------------------------------------------------------------- |
@@ -47,8 +47,9 @@ In the Extension Development Host, the extension does not run `claude`: a test p
 | Rate limited         | The report, with a log saying the endpoint refused the request for 60 s: a failure           |
 | Answer without usage | The report, with a log saying the endpoint answered without usage: a failure                 |
 | Silent log           | The report, with a log that says neither: unconfirmed usage (`fetched ≤`)                    |
-| Format changed       | The report, with a reset time and a log worded in an unknown way: the format alert           |
-| Old Claude Code      | Refuses `--debug-to-stderr` (exit code 1); without it, the report with no debug log          |
+| Format changed       | JSON with other names, then the report with an unknown reset time and log: the format alert  |
+| Text only            | An error to the request for JSON, then the report when asked for the text                    |
+| Old Claude Code      | Refuses `--debug-to-stderr` (exit code 1) and JSON; without them, the report with no log     |
 | Signed out           | An error result: `Invalid API key · Please run /login`                                       |
 | Timed out            | Killed by the timeout                                                                        |
 | Not found            | The failure of a missing `claude`                                                            |
@@ -58,7 +59,7 @@ By default the simulated report shows a 5-hour session that has not started, 0 %
 
 The development host keeps its shared state, the proxy's settings and the custom files in a folder of its own, `development` in the extension's global storage, for example `~/.config/Code/User/globalStorage/jogrdd.claude-usage-hpee5o/development` on Linux, or `~/.vscode-server/data/User/globalStorage/jogrdd.claude-usage-hpee5o/development` in the dev container. The **Custom** line of the scenario list shows its path. The custom scenario prints each file as it is; with one of them missing, it exits with code 1 and that output is empty.
 
-Like Claude Code, the proxy prints a debug log only when asked for it with `--debug-to-stderr`. Without it, every scenario, the custom one included, answers with nothing on standard error. A window that has met **Old Claude Code** asks without it until it is reloaded, so every scenario then reads as unconfirmed (`fetched ≤`).
+Like Claude Code, the proxy prints a debug log only when asked for it with `--debug-to-stderr`. Without it, every scenario, the custom one included, answers with nothing on standard error. A window that has met **Old Claude Code** asks without it until it is reloaded, so every scenario then reads as unconfirmed (`fetched ≤`). Likewise, one that has met it or **Text only** asks only for the text.
 
 **Reset testing environment** deletes the files the extension writes in that folder (not the custom files), restores the proxy's defaults, and starts every development host window over.
 
