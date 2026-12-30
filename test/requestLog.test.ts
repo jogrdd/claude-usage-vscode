@@ -141,6 +141,7 @@ Started: 2026-12-06T15:18:07.400Z
 Ended:   2026-12-06T15:18:08.300Z
 Command: claude -p /usage
 Outcome: fresh
+Source:  text
 5h:      4% used, resets 2026-12-06T18:18:00.000Z
 7d:      6% used
 Exit:    code 0
@@ -223,6 +224,7 @@ ${UNKNOWN_OPTION}
 Run 2, without --debug-to-stderr
 Command: claude -p /usage
 Outcome: unconfirmed
+Source:  text
 5h:      4% used, resets 2026-12-06T18:18:00.000Z
 7d:      6% used
 Exit:    code 0
@@ -252,6 +254,20 @@ ${stdout}
       'Run 2, no usage as JSON: no answer',
       'Run 3, as text, without --debug-to-stderr',
     ]);
+  });
+
+  it('tells an answer as JSON from the text, and names none without an answer', () => {
+    const json = JSON.stringify({
+      type: 'control_response',
+      response: { subtype: 'success', response: { rate_limits_available: true, rate_limits: {} } },
+    });
+    const source = (stdout: string) =>
+      /^Source: .*/m.exec(
+        entryText({ ...success, run: { code: 0, signal: null, stdout, stderr: '' } }),
+      )?.[0];
+    assert.equal(source(json), 'Source:  JSON');
+    assert.equal(source(stdout), 'Source:  text');
+    assert.equal(source(''), undefined);
   });
 
   it('holds the time and reason of an ignored request', () => {

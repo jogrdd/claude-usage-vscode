@@ -51,13 +51,13 @@ export const SCENARIOS = [
   {
     id: 'textOnly',
     label: 'Text only',
-    detail: 'Does not know the request for JSON; asked for the text, a report read just now',
+    detail: 'Does not know the request for JSON: only the text is asked for, until reload',
   },
   {
     id: 'oldClaude',
     label: 'Old Claude Code',
     detail:
-      'Refuses --debug-to-stderr and the request for JSON; without them, a report with no log',
+      'Refuses --debug-to-stderr and the request for JSON: a report with no log, until reload',
   },
   { id: 'signedOut', label: 'Signed out', detail: 'An error result: Invalid API key' },
   { id: 'timedOut', label: 'Timed out', detail: 'Killed by the timeout' },

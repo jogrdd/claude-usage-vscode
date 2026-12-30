@@ -3,7 +3,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { DEBUG_LOG_ARG, runLines } from './cliUsage.ts';
+import { DEBUG_LOG_ARG, resultMessage, runLines, usageAnswer } from './cliUsage.ts';
 import type { Attempt, ClaudeRun, Reading, RefusedRun, UnreadRun } from './cliUsage.ts';
 import { writeAtomic } from './atomicFile.ts';
 import { WINDOWS } from './usage.ts';
@@ -208,6 +208,13 @@ export function entryLine(e: LogEntry): string {
   return `${iso(e.startedAt)}  ${outcomeName(outcome)}: ${detail}`;
 }
 
+/** Which answer of Claude Code the outcome comes from; null when it gave none. */
+function sourceName({ run }: RunEntry): string | null {
+  if (!run) return null;
+  if (usageAnswer(run.stdout)) return 'JSON';
+  return resultMessage(run.stdout) ? 'text' : null;
+}
+
 /** The whole entry, as the document that shows it reads. */
 export function entryText(e: LogEntry): string {
   if (e.type === 'ignored')
@@ -240,6 +247,8 @@ export function entryText(e: LogEntry): string {
     lines.push('', `Run ${earlier.length + 1}, ${how.join(', ')}`);
   }
   lines.push(`Command: ${e.command}`, `Outcome: ${outcomeName(outcome)}`);
+  const source = sourceName(e);
+  if (source) lines.push(`Source:  ${source}`);
   if (outcome.kind === 'failed') lines.push(`Error:   ${outcome.error}`);
   else {
     for (const w of WINDOWS) {
