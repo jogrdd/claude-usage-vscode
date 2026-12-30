@@ -67,6 +67,23 @@ Like Claude Code, the proxy prints a debug log only when asked for it with `--de
 
 - **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): on every push to `main` and every pull request, runs the checks and uploads the `.vsix`, written by `npm run package`, as a workflow artifact (kept 30 days).
 - **Release** ([`.github/workflows/release.yml`](.github/workflows/release.yml)): on a `vX.Y.Z` tag, checks that the tag matches `package.json`, packages the `.vsix` with `npm run package -- --release` (nothing is published if its check fails), publishes it to the Visual Studio Marketplace and attaches it to a new GitHub Release. It signs in to the Marketplace through [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) (OIDC, no stored token): the `jogrdd` publisher has a policy for this repository and `release.yml`. Renaming the workflow file breaks publishing until the policy is updated.
+- **Format watch** ([`.github/workflows/format-watch.yml`](.github/workflows/format-watch.yml)): every day, checks that the latest Claude Code still gives what the extension reads, and keeps one issue about what it no longer does (see below).
+
+### Format watch
+
+The workflow downloads the latest Claude Code and Agent SDK from npm and uses no Claude login, so it never sees real usage. It checks:
+
+- the type the Agent SDK declares for the usage as JSON: a field renamed, removed or of another type;
+- the answers of `claude` without a login to the extension's two requests: options, request, wrapping and debug log format;
+- the texts of the debug log and of the `/usage` report the extension looks for, searched in the binary. A text found there may no longer be printed.
+
+It cannot see another format of the reset times in the report, nor JSON that differs from its declared type. For those, the extension alerts its users.
+
+There is one issue at most, labeled `format-watch`. It is opened at the first finding, updated with a comment when the list changes, and closed when nothing is left. Nothing is written while the list stays the same. Close it yourself to ignore its findings: another one is opened only for something else.
+
+To try it, run the workflow by hand with **simulate**, then without: the first run opens an issue, the second one closes it. When the check itself breaks, such as on another package layout, the workflow fails and opens no issue. GitHub disables scheduled workflows after 60 days without activity in the repository.
+
+After a change in what the extension reads, update [`scripts/formatWatch.ts`](scripts/formatWatch.ts) with it.
 
 ## Release
 
