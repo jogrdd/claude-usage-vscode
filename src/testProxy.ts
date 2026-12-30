@@ -43,9 +43,21 @@ export const SCENARIOS = [
     detail: 'A report whose debug log does not tell whether it is fresh',
   },
   {
+    id: 'formatChanged',
+    label: 'Format changed',
+    detail:
+      'JSON with other names, then a report with reset times and a log worded in an unknown way',
+  },
+  {
+    id: 'textOnly',
+    label: 'Text only',
+    detail: 'Does not know the request for JSON: only the text is asked for, until reload',
+  },
+  {
     id: 'oldClaude',
     label: 'Old Claude Code',
-    detail: 'Refuses --debug-to-stderr; without it, a report with no debug log',
+    detail:
+      'Refuses --debug-to-stderr and the request for JSON: a report with no log, until reload',
   },
   { id: 'signedOut', label: 'Signed out', detail: 'An error result: Invalid API key' },
   { id: 'timedOut', label: 'Timed out', detail: 'Killed by the timeout' },
@@ -214,6 +226,36 @@ export function simulatedReport(s: ProxySettings, callAt: number, zone: string):
   ].join('\n');
 }
 
+const answer = (response: object) =>
+  JSON.stringify({ type: 'control_response', response: { request_id: 'usage', ...response } }) +
+  '\n';
+
+/** The answer to the request for JSON, with the usage of the report. */
+export function simulatedAnswer(s: ProxySettings, callAt: number): string {
+  const at = (t: number | 'none') => (t === 'none' ? null : new Date(t).toISOString());
+  const rate_limits = {
+    five_hour: { utilization: s.sessionUsed, resets_at: at(s.sessionReset) },
+    seven_day: {
+      utilization: s.weeklyUsed ?? DEFAULT_WEEKLY_USED,
+      resets_at: at(s.weeklyReset ?? callAt + DEFAULT_WEEKLY_RESET_MS),
+    },
+  };
+  return answer({
+    subtype: 'success',
+    response: { subscription_type: 'pro', rate_limits_available: true, rate_limits },
+  });
+}
+
+const UNKNOWN_REQUEST = answer({
+  subtype: 'error',
+  error: 'Unsupported control request subtype: get_usage',
+});
+
+const NO_LIMITS = answer({
+  subtype: 'success',
+  response: { subscription_type: null, rate_limits_available: false, rate_limits: null },
+});
+
 /** What a scenario prints and how it ends; the caller adds when it ends. */
 export type ProxyRun = Omit<ClaudeRun, 'endedAt'>;
 
@@ -256,7 +298,7 @@ export function customRun(dir: string): ProxyRun {
  * What `claude` would print for a call at `callAt` in `scenario`, with the values of `s` and
  * report times printed in `zone`; the custom scenario reads its files in `dir`. `withDebugLog`
  * says whether the call asked for the debug log: without it, as Claude Code, the answer has
- * nothing on standard error.
+ * nothing on standard error. `json` says whether it asked for JSON rather than the report.
  */
 export function scenarioRun(
   scenario: SimulatedScenario,
@@ -265,8 +307,9 @@ export function scenarioRun(
   zone: string,
   dir: string,
   withDebugLog: boolean,
+  json = false,
 ): ProxyRun {
-  const run = loggedRun(scenario, s, callAt, zone, dir, withDebugLog);
+  const run = loggedRun(scenario, s, callAt, zone, dir, withDebugLog, json);
   return withDebugLog ? run : { ...run, stderr: '' };
 }
 
@@ -278,13 +321,16 @@ function loggedRun(
   zone: string,
   dir: string,
   withDebugLog: boolean,
+  json: boolean,
 ): ProxyRun {
-  const report = (...lines: string[]): ProxyRun => ({
+  const print = (stdout: string, ...lines: string[]): ProxyRun => ({
     code: 0,
     signal: null,
-    stdout: result(simulatedReport(s, callAt, zone)),
+    stdout,
     stderr: debugLog(callAt, lines),
   });
+  const report = (...lines: string[]): ProxyRun =>
+    print(json ? simulatedAnswer(s, callAt) : result(simulatedReport(s, callAt, zone)), ...lines);
   switch (scenario) {
     case 'success':
       return report(FRESH_LINE);
@@ -306,6 +352,15 @@ function loggedRun(
       );
     case 'silentLog':
       return report();
+    case 'formatChanged': {
+      const run = report('Plan usage loaded from /api/oauth/usage');
+      const stdout = json
+        ? run.stdout.replaceAll('utilization', 'used')
+        : run.stdout.replaceAll(/\bresets [^\\"]+/g, 'resets in 3 h 12 min');
+      return { ...run, stdout };
+    }
+    case 'textOnly':
+      return json ? print(UNKNOWN_REQUEST) : report(FRESH_LINE);
     case 'oldClaude':
       // It stops while reading its arguments, before writing any debug line.
       if (withDebugLog)
@@ -315,8 +370,9 @@ function loggedRun(
           stdout: '',
           stderr: "error: unknown option '--debug-to-stderr'\n",
         };
-      return report();
+      return json ? print(UNKNOWN_REQUEST) : report();
     case 'signedOut':
+      if (json) return print(NO_LIMITS);
       return {
         code: 1,
         signal: null,

@@ -1,4 +1,6 @@
 // The content of the status bar items, without the VS Code API so it can be unit-tested.
+import { FORMAT_CODES } from './formatCheck.ts';
+import type { FormatCode } from './formatCheck.ts';
 import { fetchedSource, fmtRemain, statusText } from './usage.ts';
 import type { BarStyle, StatusParts, WindowState } from './usage.ts';
 import { RESET_PASSED_TEXT } from './view.ts';
@@ -47,4 +49,36 @@ export function statusItem(st: WindowState, ctx: ItemContext): { text: string; t
     (ctx.error ? `\n\n⚠ ${mdText(ctx.error)} · ${SHOW_ERROR_LINK}` : '') +
     ctx.proxyLine;
   return { text: `${beaker}${warning}${statusText(st, ctx.parts, ctx.style)}`, tooltip };
+}
+
+/** The commands of the format alert, by what they do with the report. */
+export const FORMAT_COMMANDS = {
+  menu: 'claudeUsage.reportFormatChange',
+  report: 'claudeUsage.formatChange.report',
+  view: 'claudeUsage.formatChange.view',
+  copy: 'claudeUsage.formatChange.copy',
+  ignore: 'claudeUsage.formatChange.ignore',
+} as const;
+
+/**
+ * The status bar item that says Claude Code's output changed, and its tooltip, as Markdown.
+ * `reported` is the address of the reports already made.
+ */
+export function formatItem(
+  codes: readonly FormatCode[],
+  version: string | null,
+  reported: string,
+): { text: string; tooltip: string } {
+  const claude = version ? `Claude Code ${version}` : 'Claude Code';
+  const { report, view, copy, ignore } = FORMAT_COMMANDS;
+  return {
+    text: '$(bug) Claude Usage',
+    tooltip:
+      `**${mdText(claude)} changed what it prints**\n\n` +
+      'Claude Usage can no longer read part of it, so what it shows may be missing or out of date:\n\n' +
+      codes.map((c) => `- ${mdText(FORMAT_CODES[c])}\n`).join('') +
+      `\n[Report on GitHub](command:${report}) · [View the report](command:${view}) · ` +
+      `[Copy it](command:${copy})\n\n` +
+      `[Already reported?](${reported}) · [Ignore for this version](command:${ignore})`,
+  };
 }

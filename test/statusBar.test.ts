@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mdText, statusItem } from '../src/statusBar.ts';
+import { formatItem, mdText, statusItem } from '../src/statusBar.ts';
 import type { ItemContext } from '../src/statusBar.ts';
 import { barStyle } from '../src/usage.ts';
 import type { WindowState } from '../src/usage.ts';
@@ -134,5 +134,21 @@ describe('statusItem', () => {
 describe('mdText', () => {
   it('shows Markdown characters as they are', () => {
     assert.equal(mdText('C:\\my_dir\\*.json'), 'C:\\\\my\\_dir\\\\\\*\\.json');
+  });
+});
+
+describe('formatItem', () => {
+  it('says what cannot be read, with links to report it', () => {
+    const { text, tooltip } = formatItem(
+      ['week-reset', 'freshness'],
+      '2.1.358',
+      'https://github.com/o/r/issues?q=x',
+    );
+    assert.equal(text, '$(bug) Claude Usage');
+    assert.ok(tooltip.startsWith('**Claude Code 2\\.1\\.358 changed what it prints**\n\n'));
+    assert.ok(tooltip.includes('- weekly reset time not readable\n- debug log no longer tells'));
+    for (const action of ['report', 'view', 'copy', 'ignore'])
+      assert.ok(tooltip.includes(`](command:claudeUsage.formatChange.${action})`), action);
+    assert.ok(tooltip.includes('[Already reported?](https://github.com/o/r/issues?q=x)'));
   });
 });

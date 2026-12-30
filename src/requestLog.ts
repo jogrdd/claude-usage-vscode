@@ -3,8 +3,8 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { DEBUG_LOG_ARG, runLines } from './cliUsage.ts';
-import type { Attempt, ClaudeRun, Reading, RefusedRun } from './cliUsage.ts';
+import { DEBUG_LOG_ARG, resultMessage, runLines, usageAnswer } from './cliUsage.ts';
+import type { Attempt, ClaudeRun, Reading, RefusedRun, UnreadRun } from './cliUsage.ts';
 import { writeAtomic } from './atomicFile.ts';
 import { WINDOWS } from './usage.ts';
 import type { UsageData, WindowKey } from './usage.ts';
@@ -34,6 +34,8 @@ export interface RunEntry {
   run?: Omit<ClaudeRun, 'endedAt'>;
   /** The first run, when it refused the debug log; absent otherwise, and in older entries. */
   refused?: RefusedRun;
+  /** The run whose JSON gave no usage; absent otherwise, and in older entries. */
+  unread?: UnreadRun;
 }
 
 /** A request the user asked for that made none. */
@@ -56,6 +58,7 @@ export function runEntry({
   run,
   outcome,
   refused,
+  unread,
 }: Attempt): RunEntry {
   return {
     type: 'run',
@@ -75,6 +78,7 @@ export function runEntry({
       run: { code: run.code, signal: run.signal, stdout: run.stdout, stderr: run.stderr },
     }),
     ...(refused && { refused }),
+    ...(unread && { unread }),
   };
 }
 
@@ -204,6 +208,13 @@ export function entryLine(e: LogEntry): string {
   return `${iso(e.startedAt)}  ${outcomeName(outcome)}: ${detail}`;
 }
 
+/** Which answer of Claude Code the outcome comes from; null when it gave none. */
+function sourceName({ run }: RunEntry): string | null {
+  if (!run) return null;
+  if (usageAnswer(run.stdout)) return 'JSON';
+  return resultMessage(run.stdout) ? 'text' : null;
+}
+
 /** The whole entry, as the document that shows it reads. */
 export function entryText(e: LogEntry): string {
   if (e.type === 'ignored')
@@ -221,17 +232,23 @@ export function entryText(e: LogEntry): string {
     `Started: ${iso(e.startedAt)}`,
     `Ended:   ${iso(e.endedAt)}`,
   ];
-  // Two runs of the same request, each under its own heading.
-  if (e.refused)
-    lines.push(
-      '',
-      `Run 1, refused ${DEBUG_LOG_ARG}`,
-      `Command: ${e.refused.command}`,
-      ...runLines(e.refused.run),
-      '',
-      `Run 2, without ${DEBUG_LOG_ARG}`,
-    );
+  // The runs of the same request, each under its own heading.
+  const earlier: [string, RefusedRun][] = [];
+  if (e.refused) earlier.push([`refused ${DEBUG_LOG_ARG}`, e.refused]);
+  if (e.unread) earlier.push([`no usage as JSON: ${e.unread.error}`, e.unread]);
+  earlier.forEach(([title, { command, run }], i) =>
+    lines.push('', `Run ${i + 1}, ${title}`, `Command: ${command}`, ...runLines(run)),
+  );
+  if (earlier.length) {
+    const how = [
+      ...(e.unread ? ['as text'] : []),
+      ...(e.refused ? [`without ${DEBUG_LOG_ARG}`] : []),
+    ];
+    lines.push('', `Run ${earlier.length + 1}, ${how.join(', ')}`);
+  }
   lines.push(`Command: ${e.command}`, `Outcome: ${outcomeName(outcome)}`);
+  const source = sourceName(e);
+  if (source) lines.push(`Source:  ${source}`);
   if (outcome.kind === 'failed') lines.push(`Error:   ${outcome.error}`);
   else {
     for (const w of WINDOWS) {

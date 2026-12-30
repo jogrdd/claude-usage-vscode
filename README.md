@@ -64,10 +64,11 @@ Set `hideUnstartedSession` to hide the 5-hour session, in the status bar and the
 
 ## How it gets the usage
 
-The extension asks Claude Code itself: it runs `claude -p /usage`, the same report as `/usage` in Claude Code, and reads
-the two lines about the session and the week. It never reads your Claude login and never calls Anthropic's servers
-itself. `/usage` sends nothing to the model and costs no usage; the extension runs it without your hooks or MCP
-servers, and without adding a session to your history.
+The extension asks Claude Code itself: it runs `claude` and asks it for the usage as data, the way the Claude Code
+extension does. When Claude Code does not give it that way, which Anthropic calls experimental, the extension runs
+`claude -p /usage` and reads the session and the week in the same report as `/usage` in Claude Code. It never reads your
+Claude login and never calls Anthropic's servers itself. Neither request sends anything to the model or costs any
+usage; the extension runs them without your hooks or MCP servers, and without adding a session to your history.
 
 When it cannot reach its servers, Claude Code still answers, with the last usage it saved. The extension also asks for
 its debug log, which tells fresh numbers from saved ones: saved numbers count as a failed refresh, and the usage shown
@@ -94,8 +95,11 @@ that made none; pick one to see everything Claude Code printed.
   They share the result through `claude-usage-hpee5o/` in Claude Code's config folder (`~/.claude`, or
   `$CLAUDE_CONFIG_DIR`). Dev containers that mount the same Claude config volume share it too.
 
-The report and the debug log are meant to be read by people, not programs: a new Claude Code version may word them
-differently. The extension then shows an error, or `fetched ≤`, until it is updated.
+The usage data, the report and the debug log are not documented, and a new Claude Code version may change them. The extension watches for it: when it can no longer read a limit, a reset time or how fresh the numbers
+are, a bug icon and **Claude Usage** show in red in the status bar. Hover over it to report it on GitHub in a filled issue, which
+you read and send yourself, or to view, copy or ignore the report. The report holds the versions, your system and the
+lines about the usage, without your name, folders, plugins or skills. **Claude Usage: Report a change in what Claude
+Code prints** makes the same report when the extension missed the change.
 
 ## Compatibility
 
