@@ -144,7 +144,7 @@ describe('formatItem', () => {
       '2.1.358',
       'https://github.com/o/r/issues?q=x',
     );
-    assert.equal(text, '$(bug) Claude format changed');
+    assert.equal(text, '$(bug) Claude Usage');
     assert.ok(tooltip.startsWith('**Claude Code 2\\.1\\.358 changed what it prints**\n\n'));
     assert.ok(tooltip.includes('- weekly reset time not readable\n- debug log no longer tells'));
     for (const action of ['report', 'view', 'copy', 'ignore'])

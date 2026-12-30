@@ -72,7 +72,7 @@ export function formatItem(
   const claude = version ? `Claude Code ${version}` : 'Claude Code';
   const { report, view, copy, ignore } = FORMAT_COMMANDS;
   return {
-    text: '$(bug) Claude format changed',
+    text: '$(bug) Claude Usage',
     tooltip:
       `**${mdText(claude)} changed what it prints**\n\n` +
       'Claude Usage can no longer read part of it, so what it shows may be missing or out of date:\n\n' +

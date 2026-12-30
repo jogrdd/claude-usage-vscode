@@ -807,7 +807,7 @@ function createStatusItems(): void {
   );
   formatStatus.name = 'Claude Usage (format change)';
   formatStatus.command = FORMAT_COMMANDS.menu;
-  formatStatus.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+  formatStatus.color = new vscode.ThemeColor('charts.red');
 }
 
 export function activate(context: vscode.ExtensionContext): void {
