@@ -72,8 +72,8 @@ usage; the extension runs them without your hooks or MCP servers, and without ad
 
 When it cannot reach its servers, Claude Code still answers, with the last usage it saved. The extension also asks for
 its debug log, which tells fresh numbers from saved ones: saved numbers count as a failed refresh, and the usage shown
-keeps its time. Numbers another Claude Code read a few seconds earlier show the time they were read. When the log does
-not say, the time reads `fetched ≤ 15:18:07` in the view and `fetched ≥ 3 min ago` on hover.
+keeps its time. Numbers another Claude Code read a few seconds earlier show the time they were read. When nothing says
+how fresh they are, the time reads `fetched ≤ 15:18:07` in the view and `fetched ≥ 3 min ago` on hover.
 
 Anthropic's servers may refuse a request when they get too many for your account. The extension then waits as long as
 Claude Code does, at least `pollSeconds`, and shows a warning only if the usage was already 10 minutes old when the
@@ -95,11 +95,12 @@ that made none; pick one to see everything Claude Code printed.
   They share the result through `claude-usage-hpee5o/` in Claude Code's config folder (`~/.claude`, or
   `$CLAUDE_CONFIG_DIR`). Dev containers that mount the same Claude config volume share it too.
 
-The usage data, the report and the debug log are not documented, and a new Claude Code version may change them. The extension watches for it: when it can no longer read a limit, a reset time or how fresh the numbers
-are, a bug icon and **Claude Usage** show in red in the status bar. Hover over it to report it on GitHub in a filled issue, which
-you read and send yourself, or to view, copy or ignore the report. The report holds the versions, your system and the
-lines about the usage, without your name, folders, plugins or skills. **Claude Usage: Report a change in what Claude
-Code prints** makes the same report when the extension missed the change.
+The usage data, the report and the debug log are not documented, and a new Claude Code version may change them. The
+extension watches for it: when it can no longer read a limit, a reset time or how fresh the numbers are, a bug icon and
+**Claude Usage** show in red in the status bar. Hover over it to report it on GitHub in a filled issue, which you read
+and send yourself, or to view, copy or ignore the report. The report holds the versions, your system and the lines about
+the usage, without your name, folders, plugins or skills. **Claude Usage: Report a change in what Claude Code prints**
+makes the same report when the extension missed the change.
 
 ## Compatibility
 

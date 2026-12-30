@@ -18,7 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- Retries during a rate limit before Claude Code asks for the usage again.
+- Useless retries while usage requests are rate limited.
 
 ## [0.9.0] - 2026-12-26
 
