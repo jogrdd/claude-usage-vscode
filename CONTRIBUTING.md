@@ -44,6 +44,7 @@ In the Extension Development Host, the extension does not run `claude`: a test p
 | Snapshot             | The report, read by another Claude Code process 37 s before                                  |
 | Snapshot without age | The report, read by another Claude Code process, without its age                             |
 | Endpoint failed      | The report, with a log saying the endpoint could not be reached: a failure                   |
+| Rate limited         | The report, with a log saying the endpoint refused the request for 60 s: a failure           |
 | Answer without usage | The report, with a log saying the endpoint answered without usage: a failure                 |
 | Silent log           | The report, with a log that says neither: unconfirmed usage (`fetched ≤`)                    |
 | Old Claude Code      | Refuses `--debug-to-stderr` (exit code 1); without it, the report with no debug log          |

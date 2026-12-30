@@ -19,7 +19,7 @@ import {
   withoutPastExceptions,
 } from './usage';
 import type { Level, StatusParts, Thresholds, UsageData, WindowKey } from './usage';
-import { SharedCache, sharedFetch } from './sharedCache';
+import { SharedCache, sharedFetch, shownError } from './sharedCache';
 import type { SharedState, WindowFetches } from './sharedCache';
 import { DEBUG_LOG_ARG, UsageRequester } from './cliUsage';
 import type { ClaudeRun } from './cliUsage';
@@ -69,7 +69,6 @@ let ctx: vscode.ExtensionContext;
 let statusItems: vscode.StatusBarItem[] = [];
 let view: vscode.WebviewView | undefined;
 let lastData: UsageData | null = null;
-let lastError: string | null = null;
 /** When each window of lastData was read. */
 let lastFetched: WindowFetches = {};
 /** The windows whose reset time had passed in the answer, so their usage was not updated. */
@@ -201,7 +200,7 @@ function stopPreview(): void {
 /** The time between usage requests: the test proxy's, except in passthrough, else the setting's. */
 function pollMs(): number {
   const proxySeconds = proxyOn ? proxyPollSeconds(readSettings(devDir())) : null;
-  return (proxySeconds ?? Math.max(30, cfg<number>('pollSeconds') || 120)) * 1000;
+  return (proxySeconds ?? Math.max(30, cfg<number>('pollSeconds') || 300)) * 1000;
 }
 
 function readState(): SharedState | null {
@@ -213,7 +212,6 @@ function adopt(state: SharedState): void {
   lastData = state.data;
   lastFetched = state.fetched;
   lastResetPassed = state.resetPassed;
-  lastError = state.error;
 }
 
 /**
@@ -246,7 +244,6 @@ function startOver(): void {
   lastData = null;
   lastFetched = {};
   lastResetPassed = [];
-  lastError = null;
   render();
   void fetchUsage();
 }
@@ -427,8 +424,10 @@ async function showRequestLog(): Promise<void> {
 
 /** The error, with the time left before the next request while the pause after failures lasts. */
 function errorText(now = Date.now()): string | null {
-  const wait = lastState && lastState.error === lastError ? lastState.backoffUntil - now : 0;
-  return wait > 0 ? `${lastError} Retrying in ${fmtWait(wait)}.` : lastError;
+  const error = lastState && shownError(lastState);
+  if (!lastState || !error) return null;
+  const wait = lastState.backoffUntil - now;
+  return wait > 0 ? `${error} Retrying in ${fmtWait(wait)}.` : error;
 }
 
 function render(): void {

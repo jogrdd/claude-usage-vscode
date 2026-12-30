@@ -127,6 +127,20 @@ export function classifyLog(stderr: string): { kind: LogKind; ageSeconds: number
   return { kind: 'unconfirmed', ageSeconds: null };
 }
 
+/**
+ * What a failed refresh's debug log says of the endpoint's rate limit: null when that is not why
+ * it failed, else for how long Claude Code will not ask the endpoint again (null when not said),
+ * e.g. `fetchUtilization: 429 remembered for this bearer; not asking again for 300s`.
+ */
+export function rateLimit(stderr: string): { waitSeconds: number | null } | null {
+  const lines = stderr
+    .split('\n')
+    .filter((l) => /fetchUtilization|Failed to load usage data/.test(l) && /\b429\b/.test(l));
+  if (!lines.length) return null;
+  const wait = /not ask(?:ing|ed) again for (\d+)s/.exec(lines.join('\n'));
+  return { waitSeconds: wait ? Number(wait[1]) : null };
+}
+
 /** The final JSON message of `--output-format json`, which may follow other lines. */
 export interface ResultMessage {
   type?: string;
@@ -177,11 +191,14 @@ export interface Reading {
 
 /**
  * Why a request gave no usage. `resetPassed` names the windows whose reset time had passed when
- * that is why: every window of the report.
+ * that is why: every window of the report. `rateLimited` is set when the endpoint refused the
+ * request as one too many, with the time (epoch ms) before which Claude Code will not ask it
+ * again, null when unknown.
  */
 export interface Failure {
   error: string;
   resetPassed?: WindowKey[];
+  rateLimited?: { retryAt: number | null };
 }
 
 /** A run that refused DEBUG_LOG_ARG, before the request ran again without it. */
@@ -283,18 +300,30 @@ export class ResetPassedError extends Error {
   }
 }
 
-/** The failure an error thrown while reading the usage gives, with the windows past their reset. */
+/** The endpoint refused the request as one too many: the report holds the last usage saved. */
+export class RateLimitedError extends Error {
+  /** When Claude Code may ask the endpoint again (epoch ms); null when unknown. */
+  readonly retryAt: number | null;
+
+  constructor(retryAt: number | null) {
+    super('Usage requests are rate limited.');
+    this.retryAt = retryAt;
+  }
+}
+
+/** The failure an error thrown while reading the usage gives, with what its class adds. */
 export function failureFrom(e: unknown): Failure {
   const { message } = e as Error;
-  return e instanceof ResetPassedError
-    ? { error: message, resetPassed: e.windows }
-    : { error: message };
+  if (e instanceof ResetPassedError) return { error: message, resetPassed: e.windows };
+  if (e instanceof RateLimitedError) return { error: message, rateLimited: { retryAt: e.retryAt } };
+  return { error: message };
 }
 
 /**
  * Reads the usage from what `claude` run for the usage printed and when it ended. Throws an
- * Error whose message says why no usage could be read, or a ResetPassedError when every window
- * it holds is past its reset time. A single window past it is named in the reading.
+ * Error whose message says why no usage could be read: a RateLimitedError when the endpoint
+ * refused the request as one too many, a ResetPassedError when every window it holds is past its
+ * reset time. A single window past it is named in the reading.
  */
 export function readUsage(stdout: string, stderr: string, endedAt: number): Reading {
   const msg = resultMessage(stdout);
@@ -306,7 +335,12 @@ export function readUsage(stdout: string, stderr: string, endedAt: number): Read
     throw new Error(`Claude Code /usage failed: ${why}`);
   }
   const log = classifyLog(stderr);
-  if (log.kind === 'failed') throw new Error('Claude Code could not refresh the usage.');
+  if (log.kind === 'failed') {
+    const limit = rateLimit(stderr);
+    if (!limit) throw new Error('Claude Code could not refresh the usage.');
+    const { waitSeconds } = limit;
+    throw new RateLimitedError(waitSeconds == null ? null : endedAt + waitSeconds * 1000);
+  }
   const data = parseUsageText(text, endedAt);
   const present = WINDOW_NAMES.filter(([key]) => data[key]);
   const passed = present.filter(([key]) => {

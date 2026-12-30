@@ -243,6 +243,33 @@ describe('readUsage', () => {
     );
   });
 
+  it('fails as rate limited, with the time Claude Code asks again when the log says it', () => {
+    const REFUSED = 'Failed to load usage data: Request failed with status code 429';
+    const ended = at('15:18:07');
+    const failure = (...lines: string[]) => {
+      try {
+        readUsage(SUCCESS, log(...lines), ended);
+      } catch (e) {
+        return failureFrom(e);
+      }
+      return null;
+    };
+    const error = 'Usage requests are rate limited.';
+    assert.deepEqual(
+      failure(
+        'fetchUtilization: 429 remembered for this bearer; not asking again for 300s',
+        REFUSED,
+      ),
+      { error, rateLimited: { retryAt: ended + 300_000 } },
+    );
+    assert.deepEqual(failure(REFUSED), { error, rateLimited: { retryAt: null } });
+    // A 429 of something else than the usage is not why it failed.
+    assert.deepEqual(
+      failure('[Bootstrap] 429', 'Failed to load usage data: connect ECONNREFUSED 127.0.0.1:9'),
+      { error: 'Claude Code could not refresh the usage.' },
+    );
+  });
+
   it('names the one window that reset more than 2 minutes before the end of the run', () => {
     const ended = at('15:10:00');
     const session = readUsage(
