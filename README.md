@@ -56,9 +56,11 @@ after a move. Run **Claude Usage: Choose bar style** to try the bar styles live 
 
 ![The bar style list, each style drawn next to its name](resources/0.4.1/screenshot-styles.png)
 
-The "Claude Usage" view, in the secondary side bar (right), shows graphic bars. Drag it anywhere, e.g. under the Claude
-Code chat; VS Code remembers where you put it. Before VS Code 1.106 the view is in the Explorer. Set `view.design` to
-`compact` for one line per window, at most half the height, with the details on hover.
+The "Claude Usage" view, in the secondary side bar (right), shows graphic bars. To put it under the Claude Code chat,
+run **View: Move View**, pick **Claude Usage**, then **Claude Code** under "Secondary Side Bar": a
+[VS Code bug](https://github.com/microsoft/vscode/issues/144122) can prevent dragging it there. VS Code remembers where
+you put it. Before VS Code 1.106 the view is in the Explorer. Set `view.design` to `compact` for one line per window, at
+most half the height, with the details on hover.
 
 Set `hideUnstartedSession` to hide the 5-hour session, in the status bar and the view, while none is running.
 
