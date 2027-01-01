@@ -87,7 +87,7 @@ After a change in what the extension reads, update [`scripts/formatWatch.ts`](sc
 
 ## Release
 
-1. Move the `Unreleased` entries in [`CHANGELOG.md`](CHANGELOG.md) under the new version.
+1. Move the `Unreleased` entries in [`CHANGELOG.md`](CHANGELOG.md) under the new version. At the bottom of the file, add the link of the new version and start the `unreleased` one from it.
 2. `npm version <patch|minor|major>`: bumps `package.json`, commits and creates the `vX.Y.Z` tag. The Marketplace only accepts `major.minor.patch`: no suffix such as `-beta.1`.
 3. `git push --follow-tags`. The Release workflow does the rest.
 
